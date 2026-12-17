@@ -78,3 +78,11 @@
 - **功能②（时间主题）间接验证（11:02，通过）**：截图 avgLum=231（89.5% 亮像素）→ 浅色渲染；注册表 `Personalize\AppsUseLightTheme=1 / SystemUsesLightTheme=1` → Windows 当前浅色；与 07:00–19:00 浅色区间一致。机制：`theme="system"`（应用跟随 Windows 主题）+ dark_mode worker 按时切 Windows 主题。**Caveat**：无法区分本次浅色是 worker 所设还是手动/系统默认；确证需观察切换时刻——今晚 19:00 后查注册表应变 0（深色），或明早 07:00 后变 1。
 - history.toml 有 `[apps."Doubao.ChatApp"] count=1`（last=1797475578）→ 用户曾真实通过 huangyee 启动器启动豆瓣——功能①的「选中即启动」路径已被真实使用验证，不止 SendMessage 模拟。
 - update.toml 残留 `failure="invalid updater response"`（Wave 2 设 check_for_updates=false 之前的旧记录，version/last_notified 均空，无害）。
+
+## Wave 4 (2026-12-17 11:35) — git 仓库建立 + 内存复测 — DONE
+- **git 仓库**：`D:\Project\huangyee` 此前无版本控制（从 wisp 复制时未带 .git）。`git init -b main`，根提交 `f938036` "Initial import: huangyee slim fork of wisp (waves 1-3)"，137 文件（target/ 与 *.log 排除；build/build2/check.log 为会话产物，wisp 亦不跟踪日志）。**无 remote**——是否推 GitHub（新建 huangyee 仓库）留用户决定。
+- **内存复测**：
+  - 旧实例 pid 7192（10:25 启动，运行约 1h，含 indexer 建索引与 UI 测试）：Private 95.7 / WS 153.3 MiB、27 线程、Responding=True——与 10:58 测量（97/154）一致，**25 分钟无增长，使用中占用已趋稳**（符合 Wave 3"索引建完后应趋稳"预判）。
+  - 全新重启 pid 12956（11:32，indexer 已启用）：Private 22.3 / WS 59.0 MiB、18 线程、Responding=True——与 Wave 3 启动期测量（21.9/58.6）一致；高于 Wave 2（12.6/27.0）因 indexer worker 启用属预期。
+  - 单实例互斥（INSTANCE_MUTEX）：重复启动会立即退出；重启须先 Stop-Process 旧进程。
+- **剩余（均用户侧/待决定）**：① 实测 Alt+Space 并肉眼确认搜索结果含 Chrome（wisp 未运行，无热键冲突；huangyee.exe 现由本批启动、隐藏待命）；② 今晚 19:00 后查注册表 `Personalize\AppsUseLightTheme` 应为 0（深色）以确证时间主题 worker；③ 是否建 GitHub remote 并推送。
