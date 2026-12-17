@@ -480,125 +480,7 @@ impl Settings {
                 Kind::Toggle(c.win_key),
                 true,
             );
-            add(
-                "win_number_keys",
-                crate::i18n::tr("Use Win+number for dock apps"),
-                crate::i18n::tr("Win+1 through Win+0 switch to or open dock apps. Add Shift to start a new instance."),
-                Kind::Toggle(c.win_number_keys),
-                c.dock,
-            );
-            add("dock-group", crate::i18n::tr("Dock"), "", Kind::Heading, true);
-            add("dock", crate::i18n::tr("Show the dock"), "", Kind::Toggle(c.dock), true);
-            add(
-                "dock_autohide",
-                crate::i18n::tr("Keep the dock visible"),
-                crate::i18n::tr("While the taskbar is hidden, windows stop above the dock."),
-                Kind::Toggle(!c.dock_autohide),
-                c.dock,
-            );
-            add(
-                "dock_dodge_windows",
-                crate::i18n::tr("Hide only when windows overlap"),
-                "",
-                Kind::Toggle(c.dock_dodge_windows),
-                c.dock && c.dock_autohide,
-            );
-            add(
-                "dock_over_fullscreen",
-                crate::i18n::tr("Show over fullscreen apps"),
-                "",
-                Kind::Toggle(c.dock_over_fullscreen),
-                c.dock,
-            );
-            let mut screens = vec![
-                ("pointer".into(), crate::i18n::tr("Follow the pointer").into()),
-                ("main".into(), crate::i18n::tr("Main screen").into()),
-            ];
-            screens.extend(crate::screens::list().into_iter().map(|s| (s.id, s.name)));
-            if !c.dock_screen.is_empty() && !screens.iter().any(|(v, _)| v.eq_ignore_ascii_case(&c.dock_screen)) {
-                screens.push((c.dock_screen.clone(), crate::i18n::tr("A screen that isn't connected").into()));
-            }
-            let selected = screens
-                .iter()
-                .position(|(v, _)| v.eq_ignore_ascii_case(&c.dock_screen))
-                .unwrap_or(0);
-            add(
-                "dock_screen",
-                crate::i18n::tr("Screen"),
-                if !c.dock_autohide && matches!(c.dock_screen.as_str(), "" | "pointer") {
-                    crate::i18n::tr("Uses the main screen while the dock stays visible.")
-                } else {
-                    ""
-                },
-                Kind::Select {
-                    choices: screens,
-                    selected,
-                },
-                c.dock,
-            );
             let edge = crate::dock::logic::Edge::parse(&c.dock_edge);
-            let edge_choices = [
-                ("bottom", crate::i18n::tr("Bottom")),
-                ("left", crate::i18n::tr("Left")),
-                ("right", crate::i18n::tr("Right")),
-            ];
-            let edge_selected = edge_choices
-                .iter()
-                .position(|(value, _)| *value == edge.name())
-                .unwrap_or(0);
-            add(
-                "dock_edge",
-                crate::i18n::tr("Edge"),
-                "",
-                Kind::Select {
-                    choices: edge_choices
-                        .into_iter()
-                        .map(|(value, label)| (value.into(), label.into()))
-                        .collect(),
-                    selected: edge_selected,
-                },
-                c.dock,
-            );
-            add(
-                "dock_search_button",
-                crate::i18n::tr("Search button"),
-                "",
-                Kind::Toggle(c.dock_search_button),
-                c.dock,
-            );
-            add(
-                "dock_icon_size",
-                crate::i18n::tr("App icon size"),
-                &format!("{} DIP", c.dock_icon_size),
-                Kind::Slider {
-                    value: c.dock_icon_size as i64,
-                    min: 24,
-                    max: 40,
-                },
-                true,
-            );
-            let pins = crate::dock::pins::load(&self.store.path.with_file_name("dock-pins.toml")).len();
-            add(
-                "unpin",
-                crate::i18n::tr("Pinned apps"),
-                &crate::i18n::fmt(crate::i18n::tr("{pins} pinned"), &[("pins", &pins)]),
-                Kind::Button(crate::i18n::tr("Unpin all").into()),
-                pins > 0,
-            );
-            let choices = vec![
-                ("thumbnails".into(), crate::i18n::tr("Previews").into()),
-                ("multiple".into(), crate::i18n::tr("Titles, for multiple windows").into()),
-                ("always".into(), crate::i18n::tr("Titles, always").into()),
-                ("off".into(), crate::i18n::tr("Off").into()),
-            ];
-            let selected = choices.iter().position(|(v, _)| v == c.window_list.name()).unwrap_or(0);
-            add(
-                "window_list",
-                crate::i18n::tr("App window list"),
-                crate::i18n::tr("Lists an app's windows when you hover its icon."),
-                Kind::Select { choices, selected },
-                true,
-            );
             add(
                 "hide_taskbar",
                 crate::i18n::tr("Hide the taskbar"),
@@ -613,42 +495,6 @@ impl Settings {
                 Kind::Toggle(c.position == Position::Bottom),
                 !c.dock || !edge.vertical(),
             );
-            add("status", crate::i18n::tr("Status"), "", Kind::Heading, true);
-            add(
-                "group-status",
-                crate::i18n::tr("Group status icons"),
-                "",
-                Kind::Toggle(!c.dock_status_group.is_empty()),
-                !c.dock_status_group.is_empty() || !c.dock_status_icons.is_empty(),
-            );
-            for (name, title) in [
-                ("sound", crate::i18n::tr("Sound")),
-                ("battery", crate::i18n::tr("Battery")),
-                ("wifi", crate::i18n::tr("Wi-Fi")),
-                ("bluetooth", crate::i18n::tr("Bluetooth")),
-            ] {
-                let selected = if c.dock_status_group.iter().any(|s| s == name) {
-                    0
-                } else if c.dock_status_icons.iter().any(|s| s == name) {
-                    1
-                } else {
-                    2
-                };
-                add(
-                    &format!("status:{name}"),
-                    title,
-                    "",
-                    Kind::Select {
-                        choices: vec![
-                            ("group".into(), crate::i18n::tr("In group").into()),
-                            ("icon".into(), crate::i18n::tr("Own icon").into()),
-                            ("hidden".into(), crate::i18n::tr("Hidden").into()),
-                        ],
-                        selected,
-                    },
-                    true,
-                );
-            }
             add("updates", crate::i18n::tr("Updates"), "", Kind::Heading, true);
             add(
                 "check_for_updates",
@@ -908,36 +754,13 @@ impl Settings {
                 }
                 self.rebuild();
             }
-            "unpin" => {
-                match crate::dock::pins::save(&self.store.path.with_file_name("dock-pins.toml"), &[]) {
-                    Ok(()) => {
-                        if !self.preview {
-                            system::notify_launcher()
-                        }
-                    }
-                    Err(e) => self.error = Some(e.to_string()),
-                }
-                self.rebuild();
-            }
-            "group-status" => {
-                let mut names = self.config.dock_status_group.clone();
-                names.extend(self.config.dock_status_icons.clone());
-                self.save(
-                    if self.config.dock_status_group.is_empty() {
-                        "dock_status_group"
-                    } else {
-                        "dock_status_icons"
-                    },
-                    toml_edit::Value::Array(names.iter().map(String::as_str).collect()),
-                );
-            }
             _ => match c.kind {
                 Kind::Toggle(v) => self.save(
                     &c.id,
                     if c.id == "position" {
                         if v { Position::Center } else { Position::Bottom }.name().into()
                     } else {
-                        (if c.id == "dock_autohide" { v } else { !v }).into()
+                        (!v).into()
                     },
                 ),
                 Kind::Slider { value, min, max } => self.queue_slider(&c.id, (value + delta).clamp(min, max)),
@@ -950,29 +773,7 @@ impl Settings {
                     if let Some(next) = next
                         && let Some((value, _)) = choices.get(next)
                     {
-                        if let Some(name) = c.id.strip_prefix("status:") {
-                            let key = if value == "group" {
-                                "dock_status_group"
-                            } else if value == "icon" {
-                                "dock_status_icons"
-                            } else if self.config.dock_status_group.iter().any(|s| s == name) {
-                                "dock_status_group"
-                            } else {
-                                "dock_status_icons"
-                            };
-                            let mut names = if key == "dock_status_group" {
-                                self.config.dock_status_group.clone()
-                            } else {
-                                self.config.dock_status_icons.clone()
-                            };
-                            names.retain(|s| s != name);
-                            if value != "hidden" {
-                                names.push(name.into());
-                            }
-                            self.save(key, toml_edit::Value::Array(names.iter().map(String::as_str).collect()));
-                        } else {
-                            self.save(&c.id, value.as_str().into());
-                        }
+                        self.save(&c.id, value.as_str().into());
                     }
                 }
                 _ => {}
@@ -2029,7 +1830,6 @@ fn show_slider(config: &mut Config, id: &str, value: i64) -> bool {
         return false;
     };
     match id {
-        "dock_icon_size" => config.dock_icon_size = value as usize,
         "max_results" => config.max_results = value as usize,
         "transparency" => config.transparency = value,
         "dock_margin" => config.dock_margin = value,
@@ -2245,7 +2045,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::WindowListMode;
     fn fixture(path: PathBuf) -> Settings {
         let store = Store::new(path);
         store.ensure_exists().unwrap();
@@ -2390,6 +2189,9 @@ mod tests {
                 "transparency",
                 "highlight_color",
                 "dark_mode_auto",
+                "dark_mode_schedule",
+                "dark_mode_light_at",
+                "dark_mode_dark_at",
                 "advanced",
                 "dock_margin",
                 "custom-color",
@@ -2434,91 +2236,19 @@ mod tests {
         std::fs::write(&s.store.path, format!("# user comment\nunknown=42\n{text}")).unwrap();
         activate(&mut s, "win_key", 1);
         assert!(s.store.load().unwrap().win_key);
-        activate(&mut s, "win_number_keys", 1);
-        assert!(!s.store.load().unwrap().win_number_keys);
         assert!(!s.controls.iter().find(|c| c.id == "hotkey").unwrap().focusable());
         activate(&mut s, "win_key", 1);
-        activate(&mut s, "dock_autohide", 1);
-        assert!(!s.store.load().unwrap().dock_autohide);
-        assert!(
-            !s.controls
-                .iter()
-                .find(|c| c.id == "dock_dodge_windows")
-                .unwrap()
-                .focusable()
-        );
-        activate(&mut s, "dock_autohide", 1);
-        activate(&mut s, "dock_dodge_windows", 1);
-        assert!(!s.store.load().unwrap().dock_over_fullscreen);
-        activate(&mut s, "dock_over_fullscreen", 1);
-        assert!(s.store.load().unwrap().dock_over_fullscreen);
-        activate(&mut s, "dock_search_button", 1);
-        activate(&mut s, "dock_icon_size", 99);
-        activate(&mut s, "window_list", 1);
         activate(&mut s, "hide_taskbar", 1);
         activate(&mut s, "position", 1);
         activate(&mut s, "check_for_updates", 1);
         let c = s.store.load().unwrap();
-        assert!(c.dock_dodge_windows);
-        assert!(!c.dock_search_button);
-        assert_eq!(c.dock_icon_size, 40);
-        assert_eq!(c.window_list, WindowListMode::Multiple);
-        assert!(!c.hide_taskbar);
+        assert!(c.hide_taskbar);
         assert_eq!(c.position, Position::Center);
-        assert!(!c.check_for_updates);
-        activate(&mut s, "dock", 1);
-        assert!(!s.store.load().unwrap().dock);
-        assert!(!s.controls.iter().find(|c| c.id == "dock_screen").unwrap().focusable());
+        assert!(c.check_for_updates);
         let saved = std::fs::read_to_string(&s.store.path).unwrap();
         assert!(saved.contains("# user comment"));
         assert!(saved.contains("unknown=42"));
     }
-    #[test]
-    fn a_slider_drag_shows_each_step_and_saves_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = fixture(dir.path().join("config.toml"));
-        let before = std::fs::read_to_string(&s.store.path).unwrap();
-        let shown = |s: &Settings| {
-            s.controls
-                .iter()
-                .find_map(|c| match c.kind {
-                    Kind::Slider { value, .. } if c.id == "dock_icon_size" => Some(value),
-                    _ => None,
-                })
-                .unwrap()
-        };
-        for size in 33..=38 {
-            s.queue_slider("dock_icon_size", size);
-            assert_eq!((shown(&s), s.config.dock_icon_size), (size, size as usize));
-            assert_eq!(std::fs::read_to_string(&s.store.path).unwrap(), before);
-        }
-        s.flush_slider();
-        assert_eq!(s.store.load().unwrap().dock_icon_size, 38);
-        assert_eq!(shown(&s), 38);
-        // Nothing waits after the save, so a second flush writes nothing.
-        let saved = std::fs::read_to_string(&s.store.path).unwrap();
-        s.flush_slider();
-        assert_eq!(std::fs::read_to_string(&s.store.path).unwrap(), saved);
-        // Another setting saved mid-drag keeps the slider's value.
-        s.queue_slider("dock_icon_size", 26);
-        activate(&mut s, "hide_taskbar", 1);
-        let c = s.store.load().unwrap();
-        assert_eq!((c.dock_icon_size, c.hide_taskbar), (26, false));
-        assert_eq!(shown(&s), 26);
-        // Reloading drops a value that was never saved.
-        s.queue_slider("dock_icon_size", 40);
-        activate(&mut s, "dock", 1);
-        s.queue_slider("dock_icon_size", 30);
-        s.error = Some("shown so that Reload config is offered".into());
-        s.rebuild();
-        s.error = None;
-        let reload = s.controls.iter().position(|c| c.id == "reload").unwrap();
-        s.activate(reload, 1, false);
-        assert_eq!((shown(&s), s.store.load().unwrap().dock_icon_size), (40, 40));
-        s.flush_slider();
-        assert_eq!(s.store.load().unwrap().dock_icon_size, 40);
-    }
-
     #[test]
     fn text_fields_save_when_left_and_only_if_changed() {
         let dir = tempfile::tempdir().unwrap();
@@ -2578,36 +2308,16 @@ mod tests {
     }
 
     #[test]
-    fn window_list_choices_cycle_through_previews_and_off() {
+    fn general_position_dependency_and_shortcut_validation_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = fixture(dir.path().join("config.toml"));
-        for expected in ["multiple", "always", "off", "thumbnails"] {
-            activate(&mut s, "window_list", 1);
-            assert_eq!(s.store.load().unwrap().window_list.name(), expected);
-        }
-    }
-
-    #[test]
-    fn general_status_transfer_shortcut_validation_and_screen_choice_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = fixture(dir.path().join("config.toml"));
-        activate(&mut s, "status:sound", 1);
-        let c = s.store.load().unwrap();
-        assert!(!c.dock_status_group.contains(&"sound".into()));
-        assert!(c.dock_status_icons.contains(&"sound".into()));
-        activate(&mut s, "status:sound", 1);
-        assert!(!s.store.load().unwrap().dock_status_icons.contains(&"sound".into()));
-        activate(&mut s, "dock_screen", 1);
-        assert_eq!(s.store.load().unwrap().dock_screen, "main");
-        activate(&mut s, "dock_edge", 2);
-        assert_eq!(s.store.load().unwrap().dock_edge, "right");
+        s.config.dock = true;
+        s.config.dock_edge = "right".into();
+        s.rebuild();
         assert!(!s.controls.iter().find(|c| c.id == "position").unwrap().enabled);
         s.config.dock = false;
         s.rebuild();
         assert!(s.controls.iter().find(|c| c.id == "position").unwrap().enabled);
-        assert!(!s.controls.iter().find(|c| c.id == "dock_edge").unwrap().enabled);
-        s.config.dock = true;
-        s.rebuild();
         let i = s.controls.iter().position(|c| c.id == "hotkey").unwrap();
         s.focus_to(Some(i));
         s.editor.select_all();
