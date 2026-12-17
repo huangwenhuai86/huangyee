@@ -41,7 +41,7 @@ pub fn install() {
         let channel = if crate::channel::NIGHTLY { "nightly" } else { "stable" };
         // Escape newlines so each panic is one searchable log record.
         let entry = format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} Wisp {} {} thread={} panic={} at={} backtrace={}\n",
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} Huangyee {} {} thread={} panic={} at={} backtrace={}\n",
             time.wYear,
             time.wMonth,
             time.wDay,

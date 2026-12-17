@@ -1,13 +1,13 @@
 //! File search through [Everything](https://www.voidtools.com/) when it runs.
 //!
 //! Everything answers queries over window messages (`WM_COPYDATA`, SDK
-//! version 2), which Everything 1.4 and 1.5 both support, so Wisp needs no DLL.
+//! version 2), which Everything 1.4 and 1.5 both support, so Huangyee needs no DLL.
 //! The query goes to Everything's window and the results come back as a
 //! `WM_COPYDATA` sent to a message-only window on a thread of its own.
 //!
 //! Everything sends each reply from its window thread and waits up to about
 //! 3 s for it to be taken, answering nothing else meanwhile. So the reply
-//! window always pumps messages, even after Wisp stopped waiting, and drops
+//! window always pumps messages, even after Huangyee stopped waiting, and drops
 //! replies it doesn't expect.
 
 use std::cell::RefCell;
@@ -230,7 +230,7 @@ fn send(target: HWND, msg: u32, wp: WPARAM, lp: LPARAM, deadline: Instant, resul
 unsafe fn reply_window() -> Option<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
-        let class = w!("Wisp.EverythingReply");
+        let class = w!("Huangyee.EverythingReply");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(reply_proc),
             hInstance: instance.into(),

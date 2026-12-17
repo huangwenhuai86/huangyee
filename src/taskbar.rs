@@ -427,7 +427,7 @@ impl Watchdog {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let prefix = format!("Local\\Wisp.TaskbarHide.{}.{nonce}", std::process::id());
+        let prefix = format!("Local\\Huangyee.TaskbarHide.{}.{nonce}", std::process::id());
         let ready_name = format!("{prefix}.Ready");
         let disarm_name = format!("{prefix}.Disarm");
         let ready = Handle(unsafe { CreateEventW(None, true, false, &HSTRING::from(&ready_name))? });
@@ -568,7 +568,7 @@ impl TaskbarHider {
             return Err(failure("Console shutdown was requested"));
         }
         install_recovery_handlers()?;
-        let mutex = Handle(unsafe { CreateMutexW(None, false, w!("Local\\Wisp.TaskbarHide.Controller"))? });
+        let mutex = Handle(unsafe { CreateMutexW(None, false, w!("Local\\Huangyee.TaskbarHide.Controller"))? });
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
             return Err(failure("A taskbar controller is already running"));
         }
@@ -680,7 +680,7 @@ impl TaskbarHider {
             }
         }
         // Auto-hide keeps a shown taskbar collapsed until it has the focus or
-        // the pointer. The click that asked for it lets Wisp give it focus.
+        // the pointer. The click that asked for it lets Huangyee give it focus.
         if let Some(primary) = primary(&current) {
             unsafe {
                 let _ = SetForegroundWindow(HWND(primary.hwnd as _));

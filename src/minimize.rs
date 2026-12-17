@@ -244,7 +244,7 @@ fn run(ready: mpsc::Sender<std::result::Result<(usize, u32), windows::core::HRES
 fn create() -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("Wisp.MinimizeHook");
+        let class = w!("Huangyee.MinimizeHook");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: instance.into(),

@@ -14,7 +14,7 @@ public static class SweepNative {
     public class Screen { public RECT Bounds, Work; public int Dpi; public bool Primary; }
     [DllImport("user32.dll")] static extern IntPtr SetProcessDpiAwarenessContext(IntPtr v);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr v);
-    // Physical pixels on every screen, like Wisp.
+    // Physical pixels on every screen, like Huangyee.
     public static void Aware() {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -73,7 +73,7 @@ public static class SweepNative {
     public static int[] Cursor() { POINT p; GetCursorPos(out p); return new[] { p.X, p.Y }; }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
-    // The foreground window's class and place, never its title: Wisp keeps
+    // The foreground window's class and place, never its title: Huangyee keeps
     // the dock down over a window that covers the screen.
     public static string Foreground() {
         IntPtr h = GetForegroundWindow();
@@ -104,7 +104,7 @@ $sweepData = Join-Path $out 'sweep-data'
 $sweepConfig = Join-Path $sweepData 'wisp-nightly\config.toml'
 $sweepZip = Join-Path $out 'sweep.zip'
 $WM_APP_RELOAD = 0x8006
-$launcherClass = 'Wisp.Nightly.Launcher'
+$launcherClass = 'Huangyee.Nightly.Launcher'
 # How long the dock and the work area must stay put to count as settled, and
 # the longest wait for that.
 $SettleMs = 600
@@ -113,7 +113,7 @@ $SettleTimeoutMs = 5000
 # pointer to rest (STILL_POLLS) or stay away (HIDE_AFTER) for a few 100 ms
 # polls first, see src\dock.rs.
 $RevealTimeoutMs = 3000
-# Wisp rounds each length to whole pixels on its own, so allow one pixel.
+# Huangyee rounds each length to whole pixels on its own, so allow one pixel.
 $Tolerance = 1
 
 # Every config line the sweep doesn't vary. A config without dock keys reads
@@ -180,8 +180,8 @@ foreach ($look in @(
 $cases.Add((New-Case 'dock off, launcher at the bottom' 'setting' @{ dock = $false } @() $null))
 $cases.Add((New-Case 'dock on again' 'setting' @{} @() $null))
 $cases.Add((New-Case 'dock off, launcher in the center' 'setting' @{ dock = $false; position = 'center' } @() $null))
-# Values Wisp must clamp or ignore. "kept" cases first set a valid config that
-# differs from the defaults, then break the file: Wisp keeps the last config.
+# Values Huangyee must clamp or ignore. "kept" cases first set a valid config that
+# differs from the defaults, then break the file: Huangyee keeps the last config.
 $cases.Add((New-Case 'bad value: dock_icon_size = 100' 'bad' @{} @('dock_icon_size = 100') @{ icon = 40 }))
 $cases.Add((New-Case 'bad value: dock_icon_size = 10' 'bad' @{} @('dock_icon_size = 10') @{ icon = 24 }))
 $cases.Add((New-Case 'bad value: dock_margin = 99' 'bad' @{} @('dock_margin = 99') @{ margin = 24 }))
@@ -235,10 +235,10 @@ function Wait-Pump([int]$ms) {
     }
 }
 
-# Wisp draws the dock on the launcher's window when the launcher opens at the
+# Huangyee draws the dock on the launcher's window when the launcher opens at the
 # bottom, and in a window of its own otherwise.
 function Get-DockClass([string]$position, [bool]$own) {
-    if (($position -eq 'bottom') -eq $own) { $launcherClass } else { 'Wisp.Dock' }
+    if (($position -eq 'bottom') -eq $own) { $launcherClass } else { 'Huangyee.Dock' }
 }
 
 # The dock's window for this position if it's on screen, or zero. With -Other,
@@ -252,7 +252,7 @@ function Format-Rect($r) { "$($r.Left),$($r.Top),$($r.Right),$($r.Bottom)" }
 
 # Both dock windows (or 'hidden') and every work area, as one string.
 function Get-Layout {
-    $docks = foreach ($cls in $launcherClass, 'Wisp.Dock') {
+    $docks = foreach ($cls in $launcherClass, 'Huangyee.Dock') {
         $h = [SweepNative]::Find($script:wispPid, $cls)
         if ([SweepNative]::Shown($h)) { Format-Rect ([SweepNative]::Rect($h)) } else { 'hidden' }
     }
@@ -312,7 +312,7 @@ try {
 } finally {
     Pop-Location
 }
-$others = Get-OtherWisps
+$others = Get-OtherHuangyees
 # The user's own configs, to show they're untouched.
 $ownConfigs = @('wisp', 'wisp-nightly' | ForEach-Object { Join-Path $env:APPDATA "$_\config.toml" } | Where-Object { Test-Path -LiteralPath $_ })
 $primary = $screens | Where-Object Primary | Select-Object -First 1
@@ -328,7 +328,7 @@ foreach ($p in $others) {
 Write-Host "  - start the nightly wisp.exe with its own APPDATA ($sweepData) and hide_taskbar = true; the taskbar comes back at the end"
 Write-Host "  - go through $($cases.Count) configs: position x autohide x app icon size x gap, themes, bad values, and each screen"
 Write-Host '  - move the pointer to the bottom edge of the screens to reveal the dock, and put it back at the end'
-Write-Host "  - open a window titled 'Wisp bench sweep' and maximize it, to check maximized windows stay above the dock"
+Write-Host "  - open a window titled 'Huangyee bench sweep' and maximize it, to check maximized windows stay above the dock"
 Write-Host "  - leave your own config alone, and check that it's byte for byte the same at the end"
 Write-Host "  - write $sweepOut\summary.md and the screenshots in $sweepZip"
 Write-Host '    (they show only the dock, but with the icons of your open apps and notification area: look through them before you attach the zip)'
@@ -371,11 +371,11 @@ try {
     foreach ($p in $others) {
         Write-Host "Quitting $($p.Path)..."
         $quitOthers += $p.Path
-        Stop-Wisp $p.Path @{}
+        Stop-Huangyee $p.Path @{}
         if (-not $p.WaitForExit(10000)) { throw "$($p.Path) didn't quit. Quit it yourself and try again." }
     }
     if (-not [BenchNative]::TaskbarVisible()) {
-        throw "Explorer's taskbar is hidden, so the sweep can't tell whether Wisp hides it. Show it and try again."
+        throw "Explorer's taskbar is hidden, so the sweep can't tell whether Huangyee hides it. Show it and try again."
     }
 
     Write-SweepConfig $cases[0].config
@@ -390,11 +390,11 @@ try {
     }
     if ($launcher -eq [IntPtr]::Zero) { throw "The nightly wisp.exe showed no window within 5 s. See $sweepOut\wisp.log." }
     Wait-Pump 1500
-    # Explorer's taskbar fades out as Wisp hides it; flashes count from here.
+    # Explorer's taskbar fades out as Huangyee hides it; flashes count from here.
     $script:taskbarSeen = 0
 
     $script:form = New-Object System.Windows.Forms.Form
-    $script:form.Text = 'Wisp bench sweep'
+    $script:form.Text = 'Huangyee bench sweep'
     $script:form.ShowInTaskbar = $false
     $script:form.StartPosition = 'Manual'
 
@@ -476,7 +476,7 @@ try {
             Wait-Pump 200
         }
         Add-Check 'taskbar stayed hidden' ($script:taskbarSeen -eq 0) 'hidden' $(if ($script:taskbarSeen) { "visible in $($script:taskbarSeen) checks" } else { 'hidden' })
-        Add-Check 'Wisp running' (-not $wisp.HasExited) 'running' $(if ($wisp.HasExited) { "exited with $($wisp.ExitCode)" } else { 'running' })
+        Add-Check 'Huangyee running' (-not $wisp.HasExited) 'running' $(if ($wisp.HasExited) { "exited with $($wisp.ExitCode)" } else { 'running' })
 
         $failed = @($checks | Where-Object result -eq 'FAIL')
         $results.AddRange($checks)
@@ -489,7 +489,7 @@ try {
     if ($script:form) { $script:form.Close(); $script:form.Dispose() }
     [SweepNative]::SetCursorPos($cursor[0], $cursor[1]) | Out-Null
     if ($wisp) {
-        Stop-Wisp $exe @{ APPDATA = $sweepData }
+        Stop-Huangyee $exe @{ APPDATA = $sweepData }
         if (-not $wisp.WaitForExit(10000)) { $wisp.Kill(); $wisp.WaitForExit(5000) | Out-Null }
     }
     if ($taskbarAtStart) {
@@ -526,7 +526,7 @@ $summary += "**Settings sweep** (``scripts\bench.ps1 -Sweep``): $branchName at `
 $summary += ''
 $summary += "Machine: $cpu, Windows $($windows.DisplayVersion) build $($windows.CurrentBuild).$($windows.UBR), screens $screenText."
 $summary += ''
-$summary += "Checked in every config: one dock shows, in the window for the launcher's position (after the pointer reaches the bottom edge, with autohide), its height and the gap below it match the app icon size and gap at the screen's scale, it stays on its screen, the space kept for it matches (none with autohide or with the dock off), Explorer's taskbar stays hidden, and Wisp keeps running. With autohide, the dock is hidden while the pointer is away. Without it, a maximized window stays above the dock. Lengths may be off by $Tolerance px. Configs are applied the way Settings applies them, without restarting Wisp."
+$summary += "Checked in every config: one dock shows, in the window for the launcher's position (after the pointer reaches the bottom edge, with autohide), its height and the gap below it match the app icon size and gap at the screen's scale, it stays on its screen, the space kept for it matches (none with autohide or with the dock off), Explorer's taskbar stays hidden, and Huangyee keeps running. With autohide, the dock is hidden while the pointer is away. Without it, a maximized window stays above the dock. Lengths may be off by $Tolerance px. Configs are applied the way Settings applies them, without restarting Huangyee."
 $summary += ''
 if ($failures.Count) {
     $summary += '| Config | Check | Expected | Measured |'

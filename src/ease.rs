@@ -1,4 +1,4 @@
-//! The curves Wisp's animations follow. Each takes progress from 0 to 1 and
+//! The curves Huangyee's animations follow. Each takes progress from 0 to 1 and
 //! stays within 0 and 1, except `out_back`, which passes 1 and settles back.
 
 /// Fast at first, then settling.

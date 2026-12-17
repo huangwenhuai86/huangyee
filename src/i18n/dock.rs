@@ -3,7 +3,7 @@
 pub(super) fn translate(key: &str) -> Option<&'static str> {
     match key {
         // Tray menu items (src/tray.rs).
-        "Wisp update" => Some("Wisp 更新"),
+        "Huangyee update" => Some("Huangyee 更新"),
         // Tray menu: open the app. Mixed placeholders: \t separates the hotkey.
         "Open {}\t{hotkey}" => Some("打开 {}\t{hotkey}"),
         "Rescan apps" => Some("重新扫描应用"),

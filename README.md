@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/icon.svg" width="96" height="96" alt="Wisp logo">
+  <img src="assets/icon.svg" width="96" height="96" alt="Huangyee logo">
 </p>
 
-<h1 align="center">Wisp</h1>
+<h1 align="center">Huangyee</h1>
 
 <p align="center">
   <b>A fast launcher for Windows, with a dock that can replace the taskbar.</b>
@@ -19,9 +19,9 @@
   <img src="assets/dock-to-launcher.webp" width="700" alt="The dock slides up, then grows into the launcher">
 </p>
 
-Wisp is a keyboard launcher for Windows 11: press <kbd>Alt</kbd>+<kbd>Space</kbd>, type, press <kbd>Enter</kbd>. Its optional dock hides the taskbar and takes its place, and grows into the launcher when you open it.
+Huangyee is a keyboard launcher for Windows 11: press <kbd>Alt</kbd>+<kbd>Space</kbd>, type, press <kbd>Enter</kbd>. Its optional dock hides the taskbar and takes its place, and grows into the launcher when you open it.
 
-Wisp is one 2.9 MB executable, written in Rust with Win32 and Direct2D. It needs no .NET, web view or PowerToys.
+Huangyee is one 2.9 MB executable, written in Rust with Win32 and Direct2D. It needs no .NET, web view or PowerToys.
 
 ## Features
 
@@ -35,22 +35,22 @@ Wisp is one 2.9 MB executable, written in Rust with Win32 and Direct2D. It needs
 - **Arrange it**: drag apps and whole sections of the dock into any order.
 - **Now**: a panel for time, battery, Wi-Fi networks, Bluetooth devices, brightness, volume and media.
 - **Look**: light and dark themes, acrylic, mica or solid backdrops, and your own dock and highlight colors.
-- **Win key**: optionally opens Wisp instead of Start.
+- **Win key**: optionally opens Huangyee instead of Start.
 - **Updates**: a daily check, and one-click updates from Settings.
 
 ## Install
 
 1. Download `wisp-vX.Y.Z-x86_64.exe` from the [latest release](https://github.com/SumirSeth/wisp/releases/latest).
-2. Save it as `wisp.exe` in `%LOCALAPPDATA%\Programs\Wisp`.
+2. Save it as `wisp.exe` in `%LOCALAPPDATA%\Programs\Huangyee`.
 3. Run `wisp.exe`. Setup opens to check your shortcut and **Start with Windows**.
 
 To update, select **Install and restart** on the **About** page in Settings.
 
 > [!NOTE]
-> Wisp is not code-signed. If SmartScreen warns you, select **More info → Run anyway**.
+> Huangyee is not code-signed. If SmartScreen warns you, select **More info → Run anyway**.
 
 > [!NOTE]
-> PowerToys Run also uses <kbd>Alt</kbd>+<kbd>Space</kbd>. Turn it off, or change Wisp's shortcut.
+> PowerToys Run also uses <kbd>Alt</kbd>+<kbd>Space</kbd>. Turn it off, or change Huangyee's shortcut.
 
 ## Usage
 
@@ -80,8 +80,8 @@ Apps you opened recently rank higher. With the box empty, the launcher shows the
 | `time tokyo` · `date` | Copy a time or the date |
 | `display` · `colors` · … | Open that Windows Settings page |
 | `now` · `sound` | Open the status and audio panels |
-| `wisp` · `settings` | Open Wisp's Settings |
-| `quit` | Quit Wisp |
+| `wisp` · `settings` | Open Huangyee's Settings |
+| `quit` | Quit Huangyee |
 | Anything else | Search the web |
 
 | Key | To |
@@ -98,7 +98,7 @@ To pin an app, select its result, press <kbd>Tab</kbd>, then choose **Pin to doc
 
 Drag a result out of the launcher to drop it elsewhere: a file into a chat or a folder, an app onto the desktop, text into a text box.
 
-To open Wisp with the Windows key, turn on **Use Win key** in Settings. It replaces your shortcut. Windows shortcuts such as <kbd>Win</kbd>+<kbd>E</kbd> still work. While an elevated app is in front, the key may open Start.
+To open Huangyee with the Windows key, turn on **Use Win key** in Settings. It replaces your shortcut. Windows shortcuts such as <kbd>Win</kbd>+<kbd>E</kbd> still work. While an elevated app is in front, the key may open Start.
 
 ### Now
 
@@ -143,16 +143,16 @@ Pinned apps sit before running apps. Up to five tray icons show in the dock: the
 
 Sound, battery, Wi-Fi and Bluetooth sit in one group. On a wired connection, the Wi-Fi icon shows Ethernet. In Settings, under **Status**, give any of them its own icon or hide it.
 
-If Wisp quits or crashes, the taskbar comes back with every tray icon.
+If Huangyee quits or crashes, the taskbar comes back with every tray icon.
 
 ## Configuration
 
-Type `settings` in the launcher, or edit `%APPDATA%\wisp\config.toml`. Wisp's tray icon also has **Settings**, **Rescan apps**, **Start with Windows** and **Quit**.
+Type `settings` in the launcher, or edit `%APPDATA%\wisp\config.toml`. Huangyee's tray icon also has **Settings**, **Rescan apps**, **Start with Windows** and **Quit**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `hotkey` | `"Alt+Space"` | Shows or hides the launcher |
-| `win_key` | `false` | Tap the Windows key alone to open Wisp instead of Start. Replaces `hotkey` while on. |
+| `win_key` | `false` | Tap the Windows key alone to open Huangyee instead of Start. Replaces `hotkey` while on. |
 | `win_number_keys` | `true` | Win+1 through Win+0 open the first ten dock apps. Add Shift for a new window. |
 | `max_results` | `8` | Results visible at once |
 | `theme` | `"system"` | `"system"`, `"dark"` or `"light"` |
@@ -167,7 +167,7 @@ Type `settings` in the launcher, or edit `%APPDATA%\wisp\config.toml`. Wisp's tr
 | `file_search_everything` | `true` | Uses [Everything](https://www.voidtools.com/) when it's running, on every drive. Otherwise the Windows Search index. |
 | `file_search_exclude` | `["node_modules", …]` | Folder names file search skips. Names that start with a dot are always skipped. |
 | `check_for_updates` | `true` | Checks daily for new stable releases, except on metered connections |
-| `hide_taskbar` | `true` | Hides the Windows taskbar while Wisp runs |
+| `hide_taskbar` | `true` | Hides the Windows taskbar while Huangyee runs |
 | `dock` | `true` | Shows the dock |
 | `dock_autohide` | `true` | Hides the dock until the pointer touches its edge. `false` keeps it visible. |
 | `dock_dodge_windows` | `false` | With autohide on, stays visible until a window overlaps the dock |
@@ -188,9 +188,9 @@ To add your own panel, put a TOML file in `%APPDATA%\wisp\surfaces`. See [`src/s
 
 ## Speed
 
-Wisp 0.2.0 against PowerToys Run 0.94 on the same PC, median of 30 runs:
+Huangyee 0.2.0 against PowerToys Run 0.94 on the same PC, median of 30 runs:
 
-| | Wisp | PowerToys Run |
+| | Huangyee | PowerToys Run |
 | --- | --- | --- |
 | Typing → first results | **24 ms** | 200 ms |
 | Shortcut → launcher drawn | **15 ms** | 30 ms |
@@ -201,12 +201,12 @@ The dock grows into the launcher in 155 ms. A hidden dock uses almost no CPU. [`
 
 ## How it works
 
-- **Tray icons:** Wisp creates its own hidden `Shell_TrayWnd`, which apps find first. Wisp copies each icon and passes the message on to Explorer.
+- **Tray icons:** Huangyee creates its own hidden `Shell_TrayWnd`, which apps find first. Huangyee copies each icon and passes the message on to Explorer.
 - **One window:** the dock and the launcher are the same window, so the dock can grow into the launcher.
 - **Blur:** Windows turns off blur for inactive windows. The dock is never active, so it uses an older blur API that stays on.
 - **Drawing:** Direct2D draws in software. At this size it is fast and saves about 30 MB.
-- **Apps:** Wisp reads `shell:AppsFolder`, the same list Start uses.
-- **Files:** Wisp asks Everything over window messages when it's running, and the Windows Search index otherwise, on a worker thread.
+- **Apps:** Huangyee reads `shell:AppsFolder`, the same list Start uses.
+- **Files:** Huangyee asks Everything over window messages when it's running, and the Windows Search index otherwise, on a worker thread.
 
 ## Build from source
 
@@ -218,7 +218,7 @@ cd wisp
 cargo build --release --workspace
 ```
 
-To try your changes without touching your installed Wisp, run `scripts\install-nightly.ps1`. It installs **Wisp Nightly** with its own folder, config and shortcut (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>).
+To try your changes without touching your installed Huangyee, run `scripts\install-nightly.ps1`. It installs **Huangyee Nightly** with its own folder, config and shortcut (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>).
 
 ## Contributing
 
@@ -235,7 +235,7 @@ Releases are built from this repository by GitHub Actions, and each one is appro
 
 ## Privacy
 
-Wisp sends nothing about you or your PC. It connects to the internet only to:
+Huangyee sends nothing about you or your PC. It connects to the internet only to:
 
 - Check GitHub for a new release once a day. Turn this off in Settings, under Updates.
 - Download an update when you select **Install and restart**.

@@ -824,7 +824,7 @@ pub(crate) unsafe fn text_format(
     }
 }
 
-/// The font families Wisp draws with. Hardcoded: Wisp no longer queries the
+/// The font families Huangyee draws with. Hardcoded: Huangyee no longer queries the
 /// system font collection or falls back for Windows 10.
 #[derive(Clone, Copy)]
 pub struct Fonts {

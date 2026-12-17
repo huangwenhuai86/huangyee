@@ -2306,7 +2306,7 @@ pub fn stable_order<T>(previous: &[T], current: Vec<T>, same: impl Fn(&T, &T) ->
 }
 
 /// Picks the window a dock click should bring forward: the one focused most
-/// recently, or the frontmost one in `z_order` before Wisp saw any focus change.
+/// recently, or the frontmost one in `z_order` before Huangyee saw any focus change.
 pub fn preferred_window(z_order: &[isize], mut focus_seq: impl FnMut(isize) -> u64) -> Option<isize> {
     z_order
         .iter()

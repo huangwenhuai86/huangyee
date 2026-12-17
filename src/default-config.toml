@@ -1,10 +1,10 @@
-# Wisp config. Changes apply the next time the launcher opens.
+# Huangyee config. Changes apply the next time the launcher opens.
 
 # Shortcut to show or hide the launcher.
 # Examples: "Alt+Space", "Ctrl+Shift+Space", "Win+Alt+R", "Ctrl+F12"
 hotkey = "Alt+Space"
 
-# Tap the Windows key alone to open Wisp instead of Start. Replaces hotkey
+# Tap the Windows key alone to open Huangyee instead of Start. Replaces hotkey
 # while on.
 win_key = false
 
@@ -44,7 +44,7 @@ show_recent = true
 # Start with an empty search box after opening a result.
 clear_search = false
 
-# Web search URL. Wisp replaces {query} with the encoded search text.
+# Web search URL. Huangyee replaces {query} with the encoded search text.
 search_url = "https://www.google.com/search?q={query}"
 
 # Search file names.
@@ -61,7 +61,7 @@ file_search_exclude = ["node_modules", "AppData", "site-packages", "__pycache__"
 # Check daily for new stable releases, except on metered connections.
 check_for_updates = false
 
-# Hide the Windows taskbar while Wisp runs. The taskbar comes back when Wisp
+# Hide the Windows taskbar while Huangyee runs. The taskbar comes back when Huangyee
 # quits.
 hide_taskbar = false
 

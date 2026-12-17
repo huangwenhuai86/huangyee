@@ -2,7 +2,7 @@
 //!
 //! Windows has no public API to change the default output device. Sound
 //! settings and most audio switchers use the undocumented IPolicyConfig
-//! interface, so Wisp does too.
+//! interface, so Huangyee does too.
 
 // IPolicyConfig keeps the Windows method names.
 #![allow(non_snake_case)]

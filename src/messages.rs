@@ -1,5 +1,5 @@
-//! Every WM_APP message Wisp uses, in one place so no two share a number.
-//! 3, 4 and 6 are also sent by other processes (a second Wisp, the settings
+//! Every WM_APP message Huangyee uses, in one place so no two share a number.
+//! 3, 4 and 6 are also sent by other processes (a second Huangyee, the settings
 //! app), so they must keep their values. 9 is `update_notice::MESSAGE`, which
 //! the settings app shares, so it is defined there.
 
@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 pub const WM_TRAY: u32 = WM_APP + 1;
 /// The app index has news.
 pub const WM_APP_INDEX: u32 = WM_APP + 2;
-/// Show the launcher; also sent by another Wisp started twice.
+/// Show the launcher; also sent by another Huangyee started twice.
 pub const WM_APP_SHOW: u32 = WM_APP + 3;
 /// Quit; also sent by the settings app before an update.
 pub const WM_APP_QUIT: u32 = WM_APP + 4;
@@ -21,7 +21,7 @@ pub const WM_APP_RELOAD: u32 = WM_APP + 6;
 pub const WM_APP_COMMANDS: u32 = WM_APP + 7;
 /// The next animation frame.
 pub const WM_APP_FRAME: u32 = WM_APP + 8;
-/// Now's volume or brightness changed outside Wisp; WPARAM says which.
+/// Now's volume or brightness changed outside Huangyee; WPARAM says which.
 pub const WM_APP_NOW_LEVEL: u32 = WM_APP + 11;
 /// A dock app shortcut, carrying the app number and Shift state.
 pub const WM_DOCK_NUMBER: u32 = WM_APP + 12;

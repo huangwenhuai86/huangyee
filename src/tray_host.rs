@@ -3,7 +3,7 @@
 //! An invisible `Shell_TrayWnd` of our own wins `FindWindow`, so apps'
 //! Shell_NotifyIcon calls reach it first. It copies each icon's metadata and
 //! image, then forwards the original packet to Explorer's tray and returns
-//! Explorer's answer, so Explorer keeps every icon. If Wisp exits or crashes
+//! Explorer's answer, so Explorer keeps every icon. If Huangyee exits or crashes
 //! the proxy window goes away and apps talk to Explorer directly again.
 //! See research/02-tray-host.md.
 
@@ -86,7 +86,7 @@ pub struct TrayHost {
 
 impl TrayHost {
     /// Posts `msg` to `notify` whenever the icons change. Fails without
-    /// side effects if Explorer's tray is missing, another Wisp hosts the
+    /// side effects if Explorer's tray is missing, another Huangyee hosts the
     /// tray, or our window does not win `FindWindow`.
     pub fn start(notify: HWND, msg: u32) -> Result<Self> {
         let shared = Arc::new(Shared {
@@ -164,7 +164,7 @@ pub fn invoke(icon: &Icon, action: Action, x: i32, y: i32) -> std::result::Resul
             return Err("The icon's window belongs to another process now".into());
         }
         if icon.callback == 0 {
-            // Added before Wisp; ask its window to add it again with its
+            // Added before Huangyee; ask its window to add it again with its
             // callback. Only when the window's owner is known to match.
             if icon.pid == 0 || icon.exes.iter().any(|exe| exe.ends_with(r"\explorer.exe")) {
                 return Err("The icon has no callback message".into());
@@ -174,7 +174,7 @@ pub fn invoke(icon: &Icon, action: Action, x: i32, y: i32) -> std::result::Resul
             return Err("The icon has no callback message; asked its app to add it again".into());
         }
         // The app needs the foreground for its menu or window. The click gave
-        // Wisp the right to pass it on.
+        // Huangyee the right to pass it on.
         if let Err(error) = AllowSetForegroundWindow(pid) {
             eprintln!("Tray foreground for {pid}: {error}");
         }

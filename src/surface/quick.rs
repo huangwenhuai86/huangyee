@@ -228,9 +228,9 @@ pub fn widgets(state: &State) -> Vec<Widget> {
         ),
         (
             4,
-            crate::i18n::tr("Wisp Settings"),
+            crate::i18n::tr("Huangyee Settings"),
             glyph::SETTINGS,
-            Command::WispSettings,
+            Command::HuangyeeSettings,
         ),
     ] {
         out.push(tile(Slot::Footer(col), label, command(label, icon, cmd)));
@@ -539,7 +539,7 @@ mod tests {
             (Slot::Footer(1), Action::Command(Command::Power(Power::Sleep))),
             (Slot::Footer(2), Action::Command(Command::Power(Power::Restart))),
             (Slot::Footer(3), Action::Command(Command::Power(Power::ShutDown))),
-            (Slot::Footer(4), Action::Command(Command::WispSettings)),
+            (Slot::Footer(4), Action::Command(Command::HuangyeeSettings)),
         ] {
             assert_eq!(widgets[index(&widgets, slot)].activate(0), Some(action));
         }

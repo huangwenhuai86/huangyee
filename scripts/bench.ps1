@@ -9,7 +9,7 @@
 
     demo   The launcher_demo scenarios from measure-perf.ps1 (launcher toggles,
            typing, dock slide, idle), at 100% and 125% scale. The demo has its
-           own APPDATA, window names and mutex, so it never touches your Wisp
+           own APPDATA, window names and mutex, so it never touches your Huangyee
            or its config.
     start  The real nightly wisp.exe starting with hide_taskbar = true, also
            with its own APPDATA: when its UI thread is free, and when
@@ -22,7 +22,7 @@
   the spread within either build. It needs three rounds or more to flag
   anything.
 
-  Other Wisp instances would skew the numbers and fight over the taskbar, so
+  Other Huangyee instances would skew the numbers and fight over the taskbar, so
   the script quits them first and starts them again at the end. It asks before
   it starts. Don't use the keyboard or mouse while it runs.
 
@@ -31,12 +31,12 @@
 
   -Sweep builds your checkout and runs its nightly wisp.exe with its own
   APPDATA and hide_taskbar = true, then goes through every launcher position x
-  autohide x app icon size x gap, the themes and backdrops, values Wisp must
+  autohide x app icon size x gap, the themes and backdrops, values Huangyee must
   clamp or ignore, and each screen with dock_screen = "pointer". For each it
   checks the dock's height, the gap below it, the space kept for it, that a
   maximized window stays above it and that Explorer's taskbar stays hidden,
   and takes a screenshot. It moves the pointer to reveal an autohide dock, and
-  opens a window titled 'Wisp bench sweep' for the maximized check. Your own
+  opens a window titled 'Huangyee bench sweep' for the maximized check. Your own
   config is never touched; the script checks it's the same at the end.
 
   Results: target\bench\sweep\summary.md, and target\bench\sweep.zip with the
@@ -95,7 +95,7 @@ $StartWatchMs = 5000
 $FlagPercent = 10
 $FlagFloor = 0.1
 $FlagCpuFloor = 5
-# Wisp reads a config without the dock's keys as one from before the dock,
+# Huangyee reads a config without the dock's keys as one from before the dock,
 # and turns the dock off. These lines keep it on, at the bottom.
 $dockOn = @('dock = true', 'position = "bottom"')
 # PowerShell 7 writes no type line and warns that the switch is obsolete; 5.1
@@ -124,7 +124,7 @@ public static class BenchNative {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    // Whether any of Explorer's taskbars is visible. Wisp's dock keeps a
+    // Whether any of Explorer's taskbars is visible. Huangyee's dock keeps a
     // window of the same class for notification icons, so only Explorer's count.
     public static bool TaskbarVisible() {
         bool any = false;
@@ -207,14 +207,14 @@ function Get-DemoMetrics($rows, [string]$scenario) {
     $result
 }
 
-function Get-OtherWisps {
+function Get-OtherHuangyees {
     $mine = (Resolve-Path -LiteralPath $repo).Path
     @(Get-Process -Name wisp, launcher_demo -ErrorAction SilentlyContinue | Where-Object {
             $_.Path -and -not $_.Path.StartsWith($mine, [StringComparison]::OrdinalIgnoreCase)
         })
 }
 
-function Stop-Wisp([string]$exe, [hashtable]$environment) {
+function Stop-Huangyee([string]$exe, [hashtable]$environment) {
     $saved = @{}
     foreach ($name in $environment.Keys) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -273,7 +273,7 @@ try {
 } finally {
     Pop-Location
 }
-$others = Get-OtherWisps
+$others = Get-OtherHuangyees
 $canStart = -not $SkipStart
 
 Write-Host ''
@@ -354,7 +354,7 @@ try {
     foreach ($p in $others) {
         Write-Host "Quitting $($p.Path)..."
         $quitOthers += $p.Path
-        Stop-Wisp $p.Path @{}
+        Stop-Huangyee $p.Path @{}
         if (-not $p.WaitForExit(10000)) { throw "$($p.Path) didn't quit. Quit it yourself and try again." }
     }
 
@@ -417,7 +417,7 @@ try {
                     Start-Sleep -Milliseconds 5
                 }
                 $hidden = -not [BenchNative]::TaskbarVisible()
-                Stop-Wisp $exes[$name] @{ APPDATA = $startData }
+                Stop-Huangyee $exes[$name] @{ APPDATA = $startData }
                 if (-not $p.WaitForExit(10000)) { $p.Kill(); throw "The $name wisp.exe didn't quit." }
                 $restored = $false
                 for ($t = 0; $t -lt 60 -and -not $restored; $t++) {
@@ -455,7 +455,7 @@ try {
     # A start that was cut short may have left the taskbar hidden.
     if ($started.Count -and -not [BenchNative]::TaskbarVisible()) {
         foreach ($name in $builds) {
-            if ($exes[$name]) { Stop-Wisp $exes[$name] @{ APPDATA = $startData } }
+            if ($exes[$name]) { Stop-Huangyee $exes[$name] @{ APPDATA = $startData } }
         }
     }
     foreach ($path in $quitOthers) {

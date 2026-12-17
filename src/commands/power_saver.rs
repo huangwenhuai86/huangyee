@@ -4,7 +4,7 @@
 //! ESBATTTHRESHOLD actually requests saver. Windows re-checks the threshold
 //! about a second after any change, so a request lasts only as long as the
 //! threshold does: on battery, "on" holds it at 100% and keeps the user's own
-//! value in Wisp's data folder, and "off" or plugging in puts that value back.
+//! value in Huangyee's data folder, and "off" or plugging in puts that value back.
 //! Turning off a saver Windows started itself applies 0%, then restores the
 //! stored threshold without reapplying it. Failed requests reapply the original
 //! threshold. We never change brightness, switch plans, elevate, or invent
@@ -114,7 +114,7 @@ pub fn plugged_in() -> Option<bool> {
     }
 }
 
-/// The user's own threshold while Wisp holds saver on, kept on disk so a
+/// The user's own threshold while Huangyee holds saver on, kept on disk so a
 /// restart or crash still restores it.
 fn held_path() -> std::path::PathBuf {
     crate::util::data_dir().join("power-saver-threshold")

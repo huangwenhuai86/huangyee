@@ -25,11 +25,11 @@ def main():
     source+=r'''
 mod channel {
  use windows::core::{PCWSTR,w};
- pub const NIGHTLY:bool=false; pub const NAME:&str="Wisp update fixture"; pub const DATA_DIR:&str="wisp-fixture";
- pub const LAUNCHER_CLASS:PCWSTR=w!("Wisp.UpdateFixture.Launcher");
- pub const SETTINGS_CLASS:PCWSTR=w!("Wisp.UpdateFixture.Settings");
- pub const INSTANCE_MUTEX:PCWSTR=w!("Local\\Wisp.UpdateFixture.Instance");
- pub const RUN_VALUE:PCWSTR=w!("Wisp fixture unused"); pub const NATIVE_SETTINGS_MESSAGE:u32=0x800a;
+ pub const NIGHTLY:bool=false; pub const NAME:&str="Huangyee update fixture"; pub const DATA_DIR:&str="wisp-fixture";
+ pub const LAUNCHER_CLASS:PCWSTR=w!("Huangyee.UpdateFixture.Launcher");
+ pub const SETTINGS_CLASS:PCWSTR=w!("Huangyee.UpdateFixture.Settings");
+ pub const INSTANCE_MUTEX:PCWSTR=w!("Local\\Huangyee.UpdateFixture.Instance");
+ pub const RUN_VALUE:PCWSTR=w!("Huangyee fixture unused"); pub const NATIVE_SETTINGS_MESSAGE:u32=0x800a;
 }
 use windows::{core::w,Win32::{Foundation::*,UI::WindowsAndMessaging::*,System::LibraryLoader::GetModuleHandleW}};
 fn marker(name:&str)->std::path::PathBuf{std::env::current_exe().unwrap().parent().unwrap().join(name)}
@@ -84,7 +84,7 @@ fn main(){
     source=r'''
 #![allow(dead_code)]
 mod update;
-mod channel{use windows::core::{PCWSTR,w};pub const NIGHTLY:bool=false;pub const LAUNCHER_CLASS:PCWSTR=w!("Wisp.UpdateFixture.Launcher");}
+mod channel{use windows::core::{PCWSTR,w};pub const NIGHTLY:bool=false;pub const LAUNCHER_CLASS:PCWSTR=w!("Huangyee.UpdateFixture.Launcher");}
 mod config{
  pub fn path()->Result<std::path::PathBuf,String>{Err("unused".into())}
  pub struct Config{pub check_for_updates:bool}pub struct Store;

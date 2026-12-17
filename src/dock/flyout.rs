@@ -84,7 +84,7 @@ impl State {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
             let _ = ShowWindow(self.flyout, SW_SHOWNA);
-            // The click on the chevron lets Wisp take the foreground, which
+            // The click on the chevron lets Huangyee take the foreground, which
             // the flyout needs for Esc and to close on a click elsewhere.
             if !self.held {
                 let _ = SetForegroundWindow(self.flyout);

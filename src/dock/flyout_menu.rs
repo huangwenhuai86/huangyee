@@ -396,7 +396,7 @@ mod tests {
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         unsafe {
-            let class_name = w!("Wisp.Test.FlyoutMenuOrder");
+            let class_name = w!("Huangyee.Test.FlyoutMenuOrder");
             let instance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
             let class = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),

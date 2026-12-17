@@ -192,7 +192,7 @@ pub fn run() -> Result<()> {
         let _ole = drag::Ole::new()?;
         let _radio_runtime = commands::radio::UiRuntime::new()?;
 
-        // The mutex limits Wisp to one running instance.
+        // The mutex limits Huangyee to one running instance.
         struct Instance(windows::Win32::Foundation::HANDLE);
         impl Drop for Instance {
             fn drop(&mut self) {
@@ -215,7 +215,7 @@ pub fn run() -> Result<()> {
                     {
                         return Err(windows::core::Error::new(
                             E_FAIL,
-                            "Wisp is running from another folder. Quit that copy before opening this installation.",
+                            "Huangyee is running from another folder. Quit that copy before opening this installation.",
                         ));
                     }
                     let mut pid = 0;
@@ -240,7 +240,7 @@ pub fn run() -> Result<()> {
             }
             return Err(windows::core::Error::new(
                 E_FAIL,
-                "Wisp is running, but its launcher window was not found within 3 s.",
+                "Huangyee is running, but its launcher window was not found within 3 s.",
             ));
         }
         if flag("--quit") {
@@ -397,7 +397,7 @@ pub fn run() -> Result<()> {
             l.updates.configure(l.hwnd, l.config.check_for_updates);
             capture::start(l);
             if let Some(error) = config_error {
-                tray::notify(l.hwnd, "Wisp config", &error, true);
+                tray::notify(l.hwnd, "Huangyee config", &error, true);
             }
             l.updates.notify(l.hwnd);
             if opens_settings {
@@ -410,7 +410,7 @@ pub fn run() -> Result<()> {
             } else if flag("--show") {
                 l.show();
             } else if first_run && let Err(error) = launch::settings(true) {
-                // Onboarding is optional. Without the settings app, Wisp starts as usual.
+                // Onboarding is optional. Without the settings app, Huangyee starts as usual.
                 tray::notify(l.hwnd, "Could not open Settings", &error.message(), true);
             }
         });
@@ -737,7 +737,7 @@ impl Launcher {
     /// registered, so an invalid config does not disable access to the launcher.
     fn register_hotkey(&mut self, report_errors: bool) {
         // The Win key replaces the shortcut, which stays saved for when it's off.
-        // If the Win key can't be watched, keep the shortcut so Wisp stays reachable.
+        // If the Win key can't be watched, keep the shortcut so Huangyee stays reachable.
         if self.config.win_key && self.win_key_hook.is_some() {
             if self.registered_hotkey.take().is_some() {
                 unsafe {
@@ -754,7 +754,7 @@ impl Launcher {
             Ok(hotkey) => hotkey,
             Err(error) => {
                 if report_errors {
-                    tray::notify(self.hwnd, "Wisp config", &error, true);
+                    tray::notify(self.hwnd, "Huangyee config", &error, true);
                 }
                 return;
             }
@@ -821,13 +821,13 @@ impl Launcher {
             Ok(loaded) => loaded,
             Err(error) => {
                 // Keep the last valid config so a read or parse error does not change it.
-                tray::notify(self.hwnd, crate::i18n::tr("Wisp config"), &error, true);
+                tray::notify(self.hwnd, crate::i18n::tr("Huangyee config"), &error, true);
                 return;
             }
         };
         // One value that cannot be used falls back to its default; the rest applies.
         if let Some(warning) = warning {
-            tray::notify(self.hwnd, crate::i18n::tr("Wisp config"), &warning, true);
+            tray::notify(self.hwnd, crate::i18n::tr("Huangyee config"), &warning, true);
         }
         let file_search_changed = config.file_search != self.config.file_search
             || config.file_search_everything != self.config.file_search_everything
@@ -1711,7 +1711,7 @@ impl Launcher {
                 0,
                 ResultItem::new(
                     Kind::Command,
-                    format!("Update Wisp to {version}"),
+                    format!("Update Huangyee to {version}"),
                     "Open Settings to update",
                     Action::Update,
                 )
@@ -1722,7 +1722,7 @@ impl Launcher {
                 1,
                 ResultItem::new(
                     Kind::Command,
-                    format!("What's new in Wisp {version}"),
+                    format!("What's new in Huangyee {version}"),
                     "Open the release notes",
                     Action::Open(release_notes(version)),
                 )
@@ -2020,7 +2020,7 @@ impl Launcher {
                 let _ = PostMessageW(Some(self.hwnd), WM_APP_QUIT, WPARAM(0), LPARAM(0));
                 return;
             },
-            Command::WispSettings => {
+            Command::HuangyeeSettings => {
                 if let Err(error) = launch::settings(false) {
                     tray::notify(self.hwnd, "Could not open Settings", &error.message(), true);
                 }
@@ -2030,26 +2030,26 @@ impl Launcher {
             // These need the launcher's foreground rights, so they run here.
             Command::FocusWindow(hwnd) => {
                 if let Err(error) = commands::open_windows::focus(hwnd) {
-                    tray::notify(self.hwnd, "Wisp", &error, true);
+                    tray::notify(self.hwnd, "Huangyee", &error, true);
                 }
                 self.hide_after_launch();
                 return;
             }
             Command::WindowControl(ref target, control) => {
                 if !target.valid() {
-                    tray::notify(self.hwnd, "Wisp", "The original window was closed or replaced.", true);
+                    tray::notify(self.hwnd, "Huangyee", "The original window was closed or replaced.", true);
                     return;
                 }
                 self.hide();
                 if let Err(error) = target.run(control) {
-                    tray::notify(self.hwnd, "Wisp", &error, true);
+                    tray::notify(self.hwnd, "Huangyee", &error, true);
                 }
                 return;
             }
             Command::Power(power) => {
                 self.hide();
                 if let Err(error) = commands::power::run(power) {
-                    tray::notify(self.hwnd, "Wisp", &error, true);
+                    tray::notify(self.hwnd, "Huangyee", &error, true);
                 }
                 return;
             }
@@ -2227,7 +2227,7 @@ impl Launcher {
                         changed = true;
                     }
                 }
-                commands::Event::Failed(error) => tray::notify(self.hwnd, "Wisp", &error, true),
+                commands::Event::Failed(error) => tray::notify(self.hwnd, "Huangyee", &error, true),
             }
         }
         if changed && self.visible {
@@ -2596,7 +2596,7 @@ impl Launcher {
             .map(String::as_str)
             .collect();
         if !new.is_empty() {
-            tray::notify(self.hwnd, "Wisp surfaces", &new.join("\n"), true);
+            tray::notify(self.hwnd, "Huangyee surfaces", &new.join("\n"), true);
         }
         self.surface_errors.clone_from(&self.surfaces.errors);
     }
@@ -3223,7 +3223,7 @@ impl Launcher {
         }
         // Removed last, so Windows works the work area out again from the
         // restored taskbar and the remaining app bars. Waits, so the space
-        // is back before Wisp exits.
+        // is back before Huangyee exits.
         for space in [self.pending_dock_space.take(), self.dock_space.take()]
             .into_iter()
             .flatten()
@@ -3410,7 +3410,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 q.push(key, value);
             }
         });
-        // Our WM_CLOSE handler hides Wisp; the default would destroy it.
+        // Our WM_CLOSE handler hides Huangyee; the default would destroy it.
         if msg == WM_CLOSE {
             return LRESULT(0);
         }
@@ -3473,7 +3473,7 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
         // DWM needs the frame styles for acrylic. Make the full window client area.
         WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
         // Keep the activation state but never paint the caption. It lands on
-        // the client area, as a "Wisp" title strip across the top of the dock.
+        // the client area, as a "Huangyee" title strip across the top of the dock.
         // This also covers the dock's menus: while one is open the launcher is
         // borrowed, so the dock's own handler above never sees the message.
         WM_NCACTIVATE => return unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(-1)) },
@@ -3519,7 +3519,6 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 update_notice::CHECK_DONE => {
                     if l.updates.complete(hwnd) {
                         l.read_update_notice();
-                        crate::native_settings::post_update_notice();
                     }
                 }
                 update_notice::CATCH_UP => l.updates.catch_up(hwnd),
@@ -3848,7 +3847,7 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             _ => {}
         },
-        // Keep Wisp running after Alt+F4 so the shortcut can reopen the launcher.
+        // Keep Huangyee running after Alt+F4 so the shortcut can reopen the launcher.
         WM_CLOSE => {
             with_launcher(Launcher::hide);
             return LRESULT(0);

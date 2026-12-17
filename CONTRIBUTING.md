@@ -1,4 +1,4 @@
-# Contributing to Wisp
+# Contributing to Huangyee
 
 Thanks for helping. Bug reports, fixes and features are all welcome.
 
@@ -10,11 +10,11 @@ Every change on `main` should be easy to trace: what changed, why, who owns it, 
 >
 > — Sumir Seth, maintainer
 
-Wisp is built in that spirit. A good change starts with a reason: a bug you hit, something that felt wrong, an idea you thought through. The code serves that intention.
+Huangyee is built in that spirit. A good change starts with a reason: a bug you hit, something that felt wrong, an idea you thought through. The code serves that intention.
 
 ## AI agents
 
-AI agents are welcome. Use them as code writers, tinkerers and partners for ideas. Much of Wisp is written this way.
+AI agents are welcome. Use them as code writers, tinkerers and partners for ideas. Much of Huangyee is written this way.
 
 **You own what you submit.** The person who opens a pull request or makes a commit owns that change, whoever or whatever typed it. Be ready to explain it, defend it and fix it.
 
@@ -27,7 +27,7 @@ Changes made end to end by an agent with no verifiable check, no real testing an
 ## Before you start
 
 - **Bugs:** search the issues first. If it's new, open a bug report with your Windows version and the steps to reproduce it.
-- **Features:** open a feature request first. Wisp aims to be a slim, fast dock and launcher, not a full taskbar replacement, so agree on the idea before you write code.
+- **Features:** open a feature request first. Huangyee aims to be a slim, fast dock and launcher, not a full taskbar replacement, so agree on the idea before you write code.
 
 ## Branches
 
@@ -44,7 +44,7 @@ Changes made end to end by an agent with no verifiable check, no real testing an
 
 ## Testing your change
 
-1. Install your build with `scripts\install-nightly.ps1`. It installs **Wisp Nightly** beside your normal Wisp, with its own folder, config and shortcut (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>). Any build of your branch works, as long as you test the code you submit.
+1. Install your build with `scripts\install-nightly.ps1`. It installs **Huangyee Nightly** beside your normal Huangyee, with its own folder, config and shortcut (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>). Any build of your branch works, as long as you test the code you submit.
 2. Try the change on your desktop, including the edge cases above.
 3. If it affects anything the user sees or waits on, [measure it](#performance).
 4. Run the checks CI runs:
@@ -58,13 +58,13 @@ Changes made end to end by an agent with no verifiable check, no real testing an
 
 ## Performance
 
-Speed is Wisp's main feature, so a change must not make it slower. Measure every change to the dock, the launcher, search, drawing or startup **against `main`**, on the same machine.
+Speed is Huangyee's main feature, so a change must not make it slower. Measure every change to the dock, the launcher, search, drawing or startup **against `main`**, on the same machine.
 
-1. **Compare with `main`.** Run `scripts\bench.ps1 -Perf`. It builds `main` and your checkout with tracing and runs them in turn, three rounds each: the [`measure-perf.ps1`](scripts/measure-perf.ps1) scenarios (morph, typing, slide and idle at 100% and 125% scale) and starts of Wisp Nightly with the taskbar hidden. It waits until the machine is idle before each run, and flags only what differs by more than the noise between runs. Paste `target\bench\summary.md` into the pull request. It takes 15 to 20 minutes.
+1. **Compare with `main`.** Run `scripts\bench.ps1 -Perf`. It builds `main` and your checkout with tracing and runs them in turn, three rounds each: the [`measure-perf.ps1`](scripts/measure-perf.ps1) scenarios (morph, typing, slide and idle at 100% and 125% scale) and starts of Huangyee Nightly with the taskbar hidden. It waits until the machine is idle before each run, and flags only what differs by more than the noise between runs. Paste `target\bench\summary.md` into the pull request. It takes 15 to 20 minutes.
 
 2. **Sweep the settings.** For a change to the dock, the launcher or drawing, also run `scripts\bench.ps1 -Sweep`. It goes through every launcher position, autohide, app icon size and gap, the themes, bad config values and each screen. For each it checks the dock's size and place, the space kept for it and the taskbar, and takes a screenshot. Paste `target\bench\sweep\summary.md`, and attach `target\bench\sweep.zip` once you've looked through the screenshots: they show the icons of your open apps.
 
-   Both run Wisp Nightly with a config of their own and never touch yours. They quit any Wisp that's running and start it again at the end. Don't use the keyboard or mouse while they run.
+   Both run Huangyee Nightly with a config of their own and never touch yours. They quit any Huangyee that's running and start it again at the end. Don't use the keyboard or mouse while they run.
 
 3. **Real latency and memory.** Run [`bench/bench.ps1`](bench/bench.ps1) against your installed build. It measures shortcut to launcher, typing to results, memory and idle CPU from outside the process. Add `-SkipPowerToys` if you don't have PowerToys. Don't touch the keyboard or mouse while it runs.
 

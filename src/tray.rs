@@ -59,9 +59,9 @@ thread_local! {
 pub fn notify_update(hwnd: HWND, version: &str) -> bool {
     let accepted = show_balloon(
         hwnd,
-        crate::i18n::tr("Wisp update"),
+        crate::i18n::tr("Huangyee update"),
         &crate::i18n::fmt(
-            "Wisp {version} is available. Click to see what's new and update.",
+            "Huangyee {version} is available. Click to see what's new and update.",
             &[("version", &version)],
         ),
         false,

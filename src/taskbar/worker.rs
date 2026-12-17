@@ -157,7 +157,7 @@ impl TaskbarWorker {
         self.outcomes.try_iter().collect()
     }
 
-    /// Restores the taskbar before Wisp quits, waiting a few seconds at most.
+    /// Restores the taskbar before Huangyee quits, waiting a few seconds at most.
     pub fn shutdown(self) -> Result<()> {
         let (reply, answer) = channel();
         self.send(Job::Restore(reply));
@@ -175,7 +175,7 @@ impl TaskbarWorker {
                 let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
             }
         }
-        // The watchdog restores the taskbar if Wisp ends first.
+        // The watchdog restores the taskbar if Huangyee ends first.
         Err(Error::new(
             windows::Win32::Foundation::E_FAIL,
             "The taskbar thread did not answer",

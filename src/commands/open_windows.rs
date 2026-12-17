@@ -586,7 +586,7 @@ pub fn close(hwnd: isize) -> Result<(), String> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Owner {
     Process(u32),
-    /// Explorer, or Wisp itself. Ending it would take the desktop with it.
+    /// Explorer, or Huangyee itself. Ending it would take the desktop with it.
     Shell,
     /// Windows does not say which process draws the window.
     Unknown,
@@ -967,7 +967,7 @@ mod target_tests {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
-                w!("Wisp identity test"),
+                w!("Huangyee identity test"),
                 WINDOW_STYLE(0),
                 0,
                 0,
@@ -983,7 +983,7 @@ mod target_tests {
                 hwnd: hwnd.0 as isize,
                 pid: std::process::id(),
                 class: "Static".encode_utf16().collect(),
-                title: "Wisp identity test".into(),
+                title: "Huangyee identity test".into(),
             };
             // GetClassName returns the registered casing on this Windows version.
             let mut class = [0u16; 256];
@@ -1085,7 +1085,7 @@ mod tests {
         assert!(task.end().is_ok());
         // It exited before the menu opened: there is nothing to end.
         assert!(!EndTask::open(&[child.id()]).has_target());
-        // Wisp never ends itself.
+        // Huangyee never ends itself.
         assert!(!EndTask::open(&[0, std::process::id()]).has_target());
     }
 
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(dos_process_path(&nt), "C:\\Game\\war3.exe");
         assert_eq!(dos_process_path(&nt.to_lowercase()), "C:\\game\\war3.exe");
         // A device no drive maps to keeps its NT path, which still names the file.
-        let unmapped = r"\Device\WispUnknownDevice42\Game\war3.exe";
+        let unmapped = r"\Device\HuangyeeUnknownDevice42\Game\war3.exe";
         assert_eq!(dos_process_path(unmapped), unmapped);
         // A bare device path has no file part to convert.
         assert_eq!(dos_process_path(&device), device);

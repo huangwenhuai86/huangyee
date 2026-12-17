@@ -1,4 +1,4 @@
-﻿#[path = "perf.rs"]
+#[path = "perf.rs"]
 pub mod perf;
 
 use std::path::PathBuf;
@@ -112,7 +112,7 @@ impl Wake {
 
 pub fn error_box(message: &str) {
     unsafe {
-        MessageBoxW(None, &HSTRING::from(message), w!("Wisp"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(message), w!("Huangyee"), MB_OK | MB_ICONERROR);
     }
 }
 

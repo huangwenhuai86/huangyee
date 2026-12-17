@@ -116,7 +116,7 @@ thread_local! {
 
 impl Shared {
     fn get() -> Result<std::rc::Rc<Shared>> {
-        // Never dropped: the set lives as long as Wisp, and releasing it
+        // Never dropped: the set lives as long as Huangyee, and releasing it
         // while the process exits crashed in Direct2D's teardown.
         SHARED.with(|cell| {
             if let Some(shared) = cell.get() {

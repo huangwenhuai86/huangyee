@@ -1,6 +1,6 @@
-# Maintaining Wisp
+# Maintaining Huangyee
 
-How Wisp's pull requests, issues and releases are handled. Contributors follow [CONTRIBUTING.md](CONTRIBUTING.md); this file covers what happens after.
+How Huangyee's pull requests, issues and releases are handled. Contributors follow [CONTRIBUTING.md](CONTRIBUTING.md); this file covers what happens after.
 
 ## Reviewing pull requests
 
@@ -21,7 +21,7 @@ How Wisp's pull requests, issues and releases are handled. Contributors follow [
 
 - Every bug needs steps to reproduce it and a Windows version. Label it `needs-repro` until it has them.
 - Close every issue with a reason: fixed by a pull request, won't fix, or duplicate.
-- Long-term ideas outside Wisp's scope stay open with the `enhancement` label until they are planned or declined.
+- Long-term ideas outside Huangyee's scope stay open with the `enhancement` label until they are planned or declined.
 
 ### Labels
 
@@ -41,7 +41,7 @@ Release notes group pull requests by these labels ([`.github/release.yml`](.gith
 
 ## Releases
 
-Wisp uses [semantic versioning](https://semver.org). While the version is 0.x:
+Huangyee uses [semantic versioning](https://semver.org). While the version is 0.x:
 
 - **Patch** (0.5.1) for fixes only.
 - **Minor** (0.6.0) for new features or changed behavior.
@@ -54,13 +54,13 @@ To release:
 3. Tag the merged commit on `main` and push the tag:
 
    ```sh
-   git tag -a v0.6.0 -m "Wisp v0.6.0"
+   git tag -a v0.6.0 -m "Huangyee v0.6.0"
    git push origin v0.6.0
    ```
 
-4. The release workflow tests, builds and publishes the release. Its notes are the version's changelog section, followed by the pull requests. Wisp's built-in updater then offers it to users.
+4. The release workflow tests, builds and publishes the release. Its notes are the version's changelog section, followed by the pull requests. Huangyee's built-in updater then offers it to users.
 5. Download the workflow's `package-manifests-vX.Y.Z` artifact. It contains winget's three schema 1.10 manifests in `winget/X.Y.Z/` and Scoop's filled `scoop/wisp.json`. These are workflow artifacts, not release assets; the workflow does not submit them anywhere.
-6. For the first winget submission, run `winget validate --manifest <winget-version-directory>` and submit those files by hand to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) under `manifests/s/SumirSeth/Wisp/X.Y.Z/`. Test installation and upgrade on an unlocked test desktop before submitting. Later releases can automate submissions once the package is accepted; that automation is not configured yet.
+6. For the first winget submission, run `winget validate --manifest <winget-version-directory>` and submit those files by hand to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) under `manifests/s/SumirSeth/Huangyee/X.Y.Z/`. Test installation and upgrade on an unlocked test desktop before submitting. Later releases can automate submissions once the package is accepted; that automation is not configured yet.
 7. For Scoop, first create a bucket or arrange a submission to an existing bucket, then submit the generated `scoop/wisp.json` by hand. It includes GitHub `checkver` and `autoupdate` rules using `SHA256SUMS.txt`; enable the bucket's update automation for later releases. Do not advertise `scoop install wisp` until a bucket exists.
 
 To regenerate the manifests locally with PowerShell 7:

@@ -154,7 +154,7 @@ pub fn install(release: &Release, ready: impl FnOnce(Result<(), String>)) {
             return Err(manager.instruction().into());
         }
         let lock = UpdateLock::acquire().ok_or("Another update is running. Try again when it is done.")?;
-        let target = std::env::current_exe().map_err(|e| format!("Cannot find the Wisp executable: {e}"))?;
+        let target = std::env::current_exe().map_err(|e| format!("Cannot find the Huangyee executable: {e}"))?;
         install_files(release, &target, get)?;
         Ok((lock, target))
     })();
@@ -172,7 +172,7 @@ pub fn install(release: &Release, ready: impl FnOnce(Result<(), String>)) {
                 rollback(&target);
                 let _ = restart(&target);
                 crate::util::error_box(&format!(
-                    "Cannot start the update; the previous Wisp was restored: {error}"
+                    "Cannot start the update; the previous Huangyee was restored: {error}"
                 ));
             }
         }
@@ -218,7 +218,7 @@ fn install_files(
     verify(&name, &bytes, &parse_sums(&sums))?;
     let new = with_suffix(target, ".new");
     // Flushed to disk before the swap, so a power cut cannot leave an empty
-    // or partial file under Wisp's name.
+    // or partial file under Huangyee's name.
     let staged = std::fs::File::create(&new).and_then(|mut file| {
         file.write_all(&bytes)?;
         file.sync_all()
@@ -287,7 +287,7 @@ struct UpdateLock(HANDLE);
 impl UpdateLock {
     fn acquire() -> Option<Self> {
         unsafe {
-            let mutex = CreateMutexW(None, false, w!("Local\\Wisp.Settings.Update")).ok()?;
+            let mutex = CreateMutexW(None, false, w!("Local\\Huangyee.Settings.Update")).ok()?;
             let wait = WaitForSingleObject(mutex, 0);
             if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
                 Some(Self(mutex))
@@ -334,16 +334,16 @@ fn swap_with(
     }
     let existed = target.exists();
     if existed {
-        rename(target, &old).map_err(|e| format!("Cannot back up Wisp: {e}"))?;
+        rename(target, &old).map_err(|e| format!("Cannot back up Huangyee: {e}"))?;
     }
     if let Err(error) = rename(new, target) {
         if existed && let Err(restore) = std::fs::rename(&old, target) {
             return Err(format!(
-                "Cannot install Wisp: {error}. The working backup is at {}: {restore}",
+                "Cannot install Huangyee: {error}. The working backup is at {}: {restore}",
                 old.display()
             ));
         }
-        return Err(format!("Cannot replace Wisp: {error}"));
+        return Err(format!("Cannot replace Huangyee: {error}"));
     }
     Ok(())
 }
@@ -483,7 +483,7 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
     }
 
     unsafe {
-        let agent = wide(format!("Wisp/{}", env!("CARGO_PKG_VERSION")));
+        let agent = wide(format!("Huangyee/{}", env!("CARGO_PKG_VERSION")));
         let session = Handle(WinHttpOpen(
             PCWSTR(agent.as_ptr()),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,

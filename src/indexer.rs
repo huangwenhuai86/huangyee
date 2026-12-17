@@ -355,7 +355,7 @@ pub(crate) unsafe fn load_icon(item: &IShellItem, size: i32) -> Option<IconPixel
     }
 }
 
-/// The embedded Wisp icon, decoded through the same premultiplied pixel path as app icons.
+/// The embedded Huangyee icon, decoded through the same premultiplied pixel path as app icons.
 pub(crate) fn resource_icon() -> Option<IconPixels> {
     use windows::Win32::{
         System::LibraryLoader::GetModuleHandleW,

@@ -2,7 +2,7 @@
 //! connecting to a saved network.
 //!
 //! Since Windows 11 24H2, nearby networks and the connected network's name
-//! need location access. Without it, Wisp shows only the current network,
+//! need location access. Without it, Huangyee shows only the current network,
 //! using the Network List Manager, and offers Location settings.
 
 use windows::{
@@ -601,7 +601,7 @@ fn profile_xml(name: &str, password: Option<&str>, auth: &str) -> String {
 }
 
 pub fn join(network: &Network, password: Option<&str>) -> Result<(), String> {
-    // A profile Wisp creates for this attempt, removed again if it doesn't connect.
+    // A profile Huangyee creates for this attempt, removed again if it doesn't connect.
     let mut created = None;
     if let Some(profile) = &network.profile {
         connect(profile)?;

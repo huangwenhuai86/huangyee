@@ -276,7 +276,7 @@ mod tests {
 
     /// A config as Wisp 0.3 wrote it, with a launcher position and a key
     /// that later versions dropped.
-    const OLD_CONFIG: &str = "# Wisp config.
+    const OLD_CONFIG: &str = "# Huangyee config.
 hotkey = \"Ctrl+Space\"
 max_results = 6
 theme = \"dark\"

@@ -97,7 +97,7 @@ impl Power {
 }
 
 /// Read when the query asks for it, so turning hibernation on or off in
-/// Windows shows without restarting Wisp. The call is cheap.
+/// Windows shows without restarting Huangyee. The call is cheap.
 pub fn can_hibernate() -> bool {
     let mut capabilities = SYSTEM_POWER_CAPABILITIES::default();
     (unsafe { GetPwrCapabilities(&mut capabilities) }) && supports_hibernate(&capabilities)

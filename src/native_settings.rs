@@ -4,7 +4,7 @@ mod controls;
 #[path = "native_settings/pages.rs"]
 mod pages;
 use crate::{
-    config::{Backdrop, Config, Position, Theme},
+    config::{Backdrop, Config, Theme},
     editor::Editor,
     settings_config::Store,
     settings_system as system,
@@ -26,42 +26,13 @@ thread_local! {
     static HANDLE: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PENDING_PAGE: Cell<Option<usize>> = const { Cell::new(None) };
 }
-const UPDATE_DONE: u32 = WM_APP + 31;
-const BACKGROUND_UPDATE: usize = 1;
-/// Saves the dock color a moment after the last change to it.
-const COLOR_TIMER: usize = 42;
 /// Saves a slider's value a moment after the last change to it.
 const SLIDER_TIMER: usize = 43;
 /// Long enough that a drag or a held arrow key saves once it pauses, and
 /// short enough that the dock follows a slow drag.
 const SLIDER_SAVE_DELAY_MS: u32 = 150;
 
-pub fn post_update_notice() {
-    HANDLE.with(|handle| {
-        let hwnd = handle.get();
-        if !hwnd.is_invalid() {
-            unsafe {
-                let _ = PostMessageW(Some(hwnd), UPDATE_DONE, WPARAM(BACKGROUND_UPDATE), LPARAM(0));
-            }
-        }
-    });
-}
-
-#[derive(Default)]
-enum Updates {
-    #[default]
-    Idle,
-    Checking,
-    Latest,
-    Available(crate::update::Release),
-    Installing,
-    Failed(String),
-}
-enum UpdateEvent {
-    Checked(std::result::Result<Option<crate::update::Release>, String>),
-    Installed(std::result::Result<(), String>),
-}
-const PAGES: [&str; 4] = ["General", "Appearance", "Search", "About"];
+const PAGES: [&str; 3] = ["General", "Appearance", "Search"];
 pub fn page_arg(args: &[String]) -> usize {
     if args.iter().any(|a| a == "--welcome") {
         return 4;
@@ -93,10 +64,6 @@ struct Settings {
     width: f32,
     height: f32,
     folder: String,
-    advanced: bool,
-    picker: bool,
-    color: String,
-    pending_color: Option<String>,
     /// A slider's id and the value it shows, not yet saved.
     pending_slider: Option<(String, i64)>,
     welcome: Option<usize>,
@@ -104,9 +71,6 @@ struct Settings {
     /// The focus ring shows only after Tab, never after a click.
     focus_visible: bool,
     pressed: Option<usize>,
-    updates: Updates,
-    update_notice: crate::update_notice::State,
-    update_rx: Option<std::sync::mpsc::Receiver<UpdateEvent>>,
     formats: std::cell::OnceCell<Formats>,
 }
 /// Settings' own type scale, matching the GPUI app it replaces.
@@ -175,10 +139,9 @@ fn open_path(page: usize, path: PathBuf, preview: bool) -> Result<()> {
             if let Ok(mut w) = w.try_borrow_mut()
                 && let Some(s) = w.as_mut()
             {
-                s.page = page.min(3);
+                s.page = page.min(2);
                 s.welcome = (page == 4).then_some(0);
                 s.scroll = 0.;
-                s.load_available_release();
                 s.rebuild();
             }
         });
@@ -255,7 +218,7 @@ fn open_path(page: usize, path: PathBuf, preview: bool) -> Result<()> {
             focus: None,
             scroll: 0.,
             extent: 0.,
-            page: page.min(3),
+            page: page.min(2),
             editor: Editor::default(),
             recording: false,
             dragging: None,
@@ -266,27 +229,14 @@ fn open_path(page: usize, path: PathBuf, preview: bool) -> Result<()> {
             width: 820.,
             height: 580.,
             folder: String::new(),
-            advanced: false,
-            picker: false,
-            color: "#1E3A8ABF".into(),
-            pending_color: None,
             pending_slider: None,
             welcome: (page == 4).then_some(0),
             hover: None,
             focus_visible: false,
             pressed: None,
-            updates: Updates::Idle,
-            update_notice: Default::default(),
-            update_rx: None,
             formats: std::cell::OnceCell::new(),
         };
         state.renderer.set_dpi(GetDpiForWindow(hwnd));
-        if !preview {
-            state.refresh_update_notice();
-            state.load_available_release();
-        } else if std::env::var_os("WISP_SETTINGS_FIXTURE").is_some() {
-            state.check_updates();
-        }
         state.rebuild();
         state.style();
         HANDLE.with(|h| h.set(hwnd));
@@ -328,96 +278,6 @@ impl Settings {
     }
     fn style(&self) {
         crate::theme::apply_backdrop(self.hwnd, self.dark(), Backdrop::Mica, false, None);
-    }
-    fn check_updates(&mut self) {
-        if matches!(self.updates, Updates::Checking | Updates::Installing) {
-            return;
-        }
-        if !self.preview && !crate::channel::NIGHTLY {
-            use crate::update_notice::{CHECK_NOW, MESSAGE};
-            let sent = unsafe {
-                FindWindowW(crate::channel::LAUNCHER_CLASS, None)
-                    .and_then(|hwnd| PostMessageW(Some(hwnd), MESSAGE, WPARAM(CHECK_NOW), LPARAM(0)))
-            };
-            self.updates = if sent.is_ok() {
-                Updates::Checking
-            } else {
-                Updates::Failed(crate::i18n::tr("Couldn't check: launcher unavailable").into())
-            };
-            self.rebuild();
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.update_rx = Some(rx);
-        self.updates = Updates::Checking;
-        let hwnd = self.hwnd.0 as usize;
-        std::thread::spawn(move || {
-            let _ = tx.send(UpdateEvent::Checked(crate::update::check()));
-            unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as _)), UPDATE_DONE, WPARAM(0), LPARAM(0));
-            }
-        });
-    }
-    fn install_update(&mut self) {
-        if self.preview {
-            return;
-        }
-        let Updates::Available(release) = &self.updates else {
-            return;
-        };
-        let release = release.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.update_rx = Some(rx);
-        self.updates = Updates::Installing;
-        let hwnd = self.hwnd.0 as usize;
-        crate::update::set_worker(std::thread::spawn(move || {
-            crate::update::install(&release, move |result| {
-                let installed = result.is_ok();
-                let _ = tx.send(UpdateEvent::Installed(result));
-                unsafe {
-                    let _ = PostMessageW(Some(HWND(hwnd as _)), UPDATE_DONE, WPARAM(0), LPARAM(0));
-                    if installed && let Ok(launcher) = FindWindowW(crate::channel::LAUNCHER_CLASS, None) {
-                        let _ = PostMessageW(Some(launcher), crate::messages::WM_APP_QUIT, WPARAM(0), LPARAM(0));
-                    }
-                }
-            });
-        }));
-    }
-    fn update_done(&mut self) {
-        let event = self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        if let Some(event) = event {
-            self.updates = match event {
-                UpdateEvent::Checked(Ok(Some(release))) => Updates::Available(release),
-                UpdateEvent::Checked(Ok(None)) => Updates::Latest,
-                UpdateEvent::Checked(Err(error)) | UpdateEvent::Installed(Err(error)) => Updates::Failed(error),
-                UpdateEvent::Installed(Ok(())) => Updates::Installing,
-            };
-            self.update_rx = None;
-            self.rebuild();
-        }
-    }
-    fn refresh_update_notice(&mut self) {
-        if self.preview || matches!(self.updates, Updates::Installing) {
-            return;
-        }
-        self.update_notice = crate::app::update_state();
-        self.updates = match &self.update_notice.release {
-            Some(release) if self.update_notice.available() && release.version() == self.update_notice.version => {
-                Updates::Available(release.clone())
-            }
-            _ if self.update_notice.failure.is_none()
-                && self.update_notice.checked_at.is_some()
-                && !self.update_notice.available() =>
-            {
-                Updates::Latest
-            }
-            _ => Updates::Idle,
-        };
-    }
-    fn load_available_release(&mut self) {
-        if self.page == 3 && self.update_notice.available() && self.update_notice.release.is_none() {
-            self.check_updates();
-        }
     }
     fn rebuild(&mut self) {
         let focused_id = self.focus.and_then(|i| self.controls.get(i)).map(|c| c.id.clone());
@@ -476,24 +336,9 @@ impl Settings {
             add(
                 "win_key",
                 crate::i18n::tr("Use Win key"),
-                crate::i18n::tr("Tap the Windows key alone to open Wisp instead of Start."),
+                crate::i18n::tr("Tap the Windows key alone to open Huangyee instead of Start."),
                 Kind::Toggle(c.win_key),
                 true,
-            );
-            let edge = crate::dock::logic::Edge::parse(&c.dock_edge);
-            add(
-                "hide_taskbar",
-                crate::i18n::tr("Hide the taskbar"),
-                crate::i18n::tr("The taskbar comes back when Wisp quits."),
-                Kind::Toggle(c.hide_taskbar),
-                true,
-            );
-            add(
-                "position",
-                crate::i18n::tr("Launcher at the bottom"),
-                "",
-                Kind::Toggle(c.position == Position::Bottom),
-                !c.dock || !edge.vertical(),
             );
             add("updates", crate::i18n::tr("Updates"), "", Kind::Heading, true);
             add(
@@ -524,7 +369,7 @@ impl Settings {
             add(
                 "language",
                 crate::i18n::tr("Language"),
-                crate::i18n::tr("The language Wisp's interface shows."),
+                crate::i18n::tr("The language Huangyee's interface shows."),
                 Kind::Select {
                     choices: vec![
                         (
@@ -565,23 +410,23 @@ impl Settings {
         if self.error.is_some() {
             let at = rows.len().saturating_sub(3);
             let error_rows: Vec<_> = rows.drain(at..).collect();
-            rows.splice(4..4, error_rows);
+            rows.splice(3..3, error_rows);
         }
         if self.welcome.is_some() {
-            for c in &mut rows[..4] {
+            for c in &mut rows[..3] {
                 c.enabled = false;
             }
         }
-        self.extent = controls::layout(&mut rows[4..], self.width);
+        self.extent = controls::layout(&mut rows[3..], self.width);
         if self.welcome.is_some() {
-            for c in &mut rows[4..] {
+            for c in &mut rows[3..] {
                 if c.id != "record" {
                     c.rect.left = 32.;
                 }
             }
         }
         if self.welcome.is_some() {
-            for c in &mut rows[4..] {
+            for c in &mut rows[3..] {
                 if c.id == "next" || c.id == "back" {
                     let right = self.width - if c.id == "next" { 32. } else { 140. };
                     c.rect = D2D_RECT_F {
@@ -594,19 +439,13 @@ impl Settings {
             }
             self.extent = self.extent.min(self.height);
         }
-        for (i, c) in rows[..4].iter_mut().enumerate() {
+        for (i, c) in rows[..3].iter_mut().enumerate() {
             c.rect = D2D_RECT_F {
                 left: 12.,
                 top: 64. + i as f32 * 38.,
                 right: 184.,
                 bottom: 98. + i as f32 * 38.,
             };
-        }
-        if (matches!(self.updates, Updates::Checking | Updates::Installing)
-            || (crate::install::current_manager().is_some() && matches!(self.updates, Updates::Available(_))))
-            && let Some(c) = rows.iter_mut().find(|c| c.id == "update-action")
-        {
-            c.enabled = false;
         }
         self.focus = focused_id.and_then(|id| rows.iter().position(|c| c.id == id && c.focusable()));
         self.controls = rows;
@@ -691,17 +530,6 @@ impl Settings {
                 self.save(&id, text.into())
             }
             "folder" => self.folder = text,
-            "dock_color_hex" => self.edit_color(&text, None),
-            "red" | "green" | "blue" | "alpha" => {
-                if !text.is_empty() {
-                    self.edit_color(&text, Some(&id));
-                }
-                self.rebuild();
-                if let Some(Kind::Text(value)) = self.focus.and_then(|i| self.controls.get(i)).map(|c| &c.kind) {
-                    self.editor = Editor::default();
-                    self.editor.insert(value);
-                }
-            }
             _ => {}
         }
     }
@@ -727,7 +555,6 @@ impl Settings {
                 self.rebuild();
             }
             "reload" => {
-                self.cancel_color();
                 self.cancel_slider();
                 match self.store.load() {
                     Ok(c) => {
@@ -755,14 +582,7 @@ impl Settings {
                 self.rebuild();
             }
             _ => match c.kind {
-                Kind::Toggle(v) => self.save(
-                    &c.id,
-                    if c.id == "position" {
-                        if v { Position::Center } else { Position::Bottom }.name().into()
-                    } else {
-                        (!v).into()
-                    },
-                ),
+                Kind::Toggle(v) => self.save(&c.id, (!v).into()),
                 Kind::Slider { value, min, max } => self.queue_slider(&c.id, (value + delta).clamp(min, max)),
                 Kind::Select { choices, selected } => {
                     let next = if popup {
@@ -843,7 +663,7 @@ impl Settings {
                 // Focus leaves the caret at the left start of the field.
                 self.editor.home(false);
             }
-            if next.is_some_and(|i| i >= 4) {
+            if next.is_some_and(|i| i >= 3) {
                 if c.rect.top < self.scroll + 68. {
                     self.scroll = (c.rect.top - 68.).max(0.);
                 }
@@ -912,11 +732,6 @@ impl Settings {
             parts.push(key);
             self.recording = false;
             self.save("hotkey", parts.join("+").into());
-            return;
-        }
-        if vk == VK_ESCAPE.0 && self.picker {
-            self.picker = false;
-            self.rebuild();
             return;
         }
         if vk == VK_TAB.0 {
@@ -1003,7 +818,7 @@ impl Settings {
     }
     fn paint(&mut self) -> Result<()> {
         if let Some(page) = PENDING_PAGE.with(Cell::take) {
-            self.page = page.min(3);
+            self.page = page.min(2);
             self.welcome = (page == 4).then_some(0);
             self.scroll = 0.;
             self.rebuild();
@@ -1066,7 +881,7 @@ impl Settings {
                 );
                 text(
                     self.welcome.map_or(crate::i18n::tr(PAGES[page]), |step| {
-                        crate::i18n::tr(["Welcome to Wisp", "Check the shortcut", "Start with Windows"][step])
+                        crate::i18n::tr(["Welcome to Huangyee", "Check the shortcut", "Start with Windows"][step])
                     }),
                     D2D_RECT_F {
                         left: if self.welcome.is_some() { 56. } else { 228. },
@@ -1153,11 +968,11 @@ impl Settings {
                 }
                 rt.PopAxisAlignedClip();
                 for (i, c) in self.controls.iter().enumerate() {
-                    if self.welcome.is_some() && i < 4 {
+                    if self.welcome.is_some() && i < 3 {
                         continue;
                     }
                     let mut r = c.rect;
-                    if i >= 4 {
+                    if i >= 3 {
                         r.top -= scroll;
                         r.bottom -= scroll;
                         if r.bottom < 68. || r.top > self.height {
@@ -1174,7 +989,7 @@ impl Settings {
                         );
                     }
                     let fg = if c.enabled { p.text } else { p.placeholder };
-                    if (i < 4 && i == page) || controls::inline(&c.id) {
+                    if (i < 3 && i == page) || controls::inline(&c.id) {
                         brush.SetColor(&p.tile);
                         rt.FillRoundedRectangle(
                             &D2D1_ROUNDED_RECT {
@@ -1187,7 +1002,7 @@ impl Settings {
                     }
                     // Rows inside a card highlight as an inset pill; nav items and
                     // inline buttons fill their own shape.
-                    let pill = if i < 4 || controls::inline(&c.id) {
+                    let pill = if i < 3 || controls::inline(&c.id) {
                         r
                     } else {
                         D2D_RECT_F {
@@ -1232,7 +1047,7 @@ impl Settings {
                         );
                     }
                     // Label and hint sit as one block, centred in the row like the GPUI rows.
-                    let block = if matches!(c.id.as_str(), "backdrop" | "picker")
+                    let block = if matches!(c.id.as_str(), "backdrop")
                         || (c.id == "open-config" && !c.hint.is_empty())
                     {
                         56.
@@ -1248,9 +1063,9 @@ impl Settings {
                     };
                     let label = D2D_RECT_F {
                         left: r.left + 16.,
-                        top: if i < 4 { r.top } else { top },
+                        top: if i < 3 { r.top } else { top },
                         right: r.right - 12.,
-                        bottom: if i < 4 { r.bottom } else { top + 20. },
+                        bottom: if i < 3 { r.bottom } else { top + 20. },
                     };
                     match &c.kind {
                         Kind::Heading => {
@@ -1299,7 +1114,7 @@ impl Settings {
                                     &brush,
                                 );
                             }
-                            if i < 4 {
+                            if i < 3 {
                                 text(
                                     ["\u{E713}", "\u{E790}", "\u{E721}", "\u{E946}"][i],
                                     D2D_RECT_F {
@@ -1315,7 +1130,7 @@ impl Settings {
                             text(
                                 s,
                                 D2D_RECT_F {
-                                    left: if i < 4 { r.left + 40. } else { label.left },
+                                    left: if i < 3 { r.left + 40. } else { label.left },
                                     ..label
                                 },
                                 title,
@@ -1383,20 +1198,6 @@ impl Settings {
                                 &brush,
                             );
                         }
-                        Kind::Button(_) if c.id == "advanced" => {
-                            text(&c.label, label, title, &fg);
-                            text(
-                                if self.advanced { "\u{E70E}" } else { "\u{E70D}" },
-                                D2D_RECT_F {
-                                    left: r.right - 60.,
-                                    top: r.top,
-                                    right: r.right - 18.,
-                                    bottom: r.bottom,
-                                },
-                                &fm.chevron,
-                                &p.subtext,
-                            );
-                        }
                         Kind::Button(s) if controls::inline(&c.id) => {
                             let mut fill = p.text;
                             fill.a = 0.05;
@@ -1428,38 +1229,18 @@ impl Settings {
                             text(s, r, &fm.center, &fg)
                         }
                         Kind::Button(s) => {
-                            if c.id == "picker" {
-                                let color = pages::rgba(s);
-                                brush.SetColor(&D2D1_COLOR_F {
-                                    r: color[0] as f32 / 255.,
-                                    g: color[1] as f32 / 255.,
-                                    b: color[2] as f32 / 255.,
-                                    a: 1.,
-                                });
-                                rt.FillEllipse(
-                                    &D2D1_ELLIPSE {
-                                        point: windows_numerics::Vector2 {
-                                            X: r.right - 124.,
-                                            Y: r.top + 26.,
-                                        },
-                                        radiusX: 8.,
-                                        radiusY: 8.,
-                                    },
-                                    &brush,
-                                );
-                            }
                             text(&c.label, label, title, &fg);
                             text(
                                 s,
                                 D2D_RECT_F {
                                     left: r.right - 160.,
-                                    top: if c.id == "picker" || c.id == "open-config" {
+                                    top: if c.id == "open-config" {
                                         r.top + 8.
                                     } else {
                                         r.top
                                     },
                                     right: r.right - 16.,
-                                    bottom: if c.id == "picker" || c.id == "open-config" {
+                                    bottom: if c.id == "open-config" {
                                         r.top + 44.
                                     } else {
                                         r.bottom
@@ -1748,7 +1529,7 @@ impl Settings {
                                             12.
                                         },
                                     bottom: label.bottom
-                                        + if matches!(c.id.as_str(), "backdrop" | "picker" | "open-config") {
+                                        + if matches!(c.id.as_str(), "backdrop" | "open-config") {
                                             36.
                                         } else {
                                             18.
@@ -1759,7 +1540,7 @@ impl Settings {
                             &p.subtext,
                         );
                     }
-                    if i >= 4 {
+                    if i >= 3 {
                         if !controls::inline(&c.id)
                             && !matches!(c.kind, Kind::Heading)
                             && self
@@ -1905,13 +1686,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     );
                 }
             }
-            UPDATE_DONE if wp.0 == BACKGROUND_UPDATE => {
-                s.refresh_update_notice();
-                if s.page == 3 {
-                    s.rebuild();
-                }
-            }
-            UPDATE_DONE => s.update_done(),
             WM_SETTINGCHANGE | WM_THEMECHANGED => s.style(),
             WM_ACTIVATE if wp.0 & 0xffff != WA_INACTIVE as usize => {
                 s.rebuild();
@@ -1919,14 +1693,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_SYSKEYDOWN if !s.recording => return false,
             WM_KEYDOWN | WM_SYSKEYDOWN => s.key(wp.0 as u16),
             WM_CHAR => {
-                if s.focus
-                    .and_then(|i| s.controls.get(i))
-                    .is_some_and(|c| matches!(c.id.as_str(), "red" | "green" | "blue" | "alpha"))
-                    && wp.0 >= 32
-                    && !(48..=57).contains(&wp.0)
-                {
-                    return true;
-                }
                 if !s.recording
                     && s.focus
                         .is_some_and(|i| s.controls.get(i).is_some_and(|c| matches!(c.kind, Kind::Text(_))))
@@ -1935,14 +1701,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     s.text_changed();
                 }
             }
-            WM_TIMER if wp.0 == COLOR_TIMER => {
-                s.flush_color();
-            }
             WM_TIMER if wp.0 == SLIDER_TIMER => {
                 s.flush_slider();
             }
             WM_CLOSE => {
-                s.flush_color();
                 s.flush_slider();
                 s.commit_text();
                 return false;
@@ -2070,18 +1832,11 @@ mod tests {
             width: 820.,
             height: 580.,
             folder: String::new(),
-            advanced: false,
-            picker: false,
-            color: "#1E3A8ABF".into(),
-            pending_color: None,
             pending_slider: None,
             welcome: None,
             hover: None,
             focus_visible: false,
             pressed: None,
-            updates: Updates::Idle,
-            update_notice: Default::default(),
-            update_rx: None,
             formats: std::cell::OnceCell::new(),
         };
         s.rebuild();
@@ -2093,41 +1848,19 @@ mod tests {
         assert!(s.error.is_none(), "{:?}", s.error);
     }
     #[test]
-    fn appearance_search_about_and_welcome_use_shared_store_and_focus_order() {
+    fn appearance_search_and_welcome_use_shared_store_and_focus_order() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = fixture(dir.path().join("config.toml"));
         s.page = 1;
         s.rebuild();
         activate(&mut s, "theme", 1);
         activate(&mut s, "backdrop", 1);
-        activate(&mut s, "advanced", 1);
-        activate(&mut s, "dock_margin", 99);
-        activate(&mut s, "custom-color", 1);
-        activate(&mut s, "picker", 1);
-        s.edit_color("12", Some("red"));
-        s.edit_color("#112233", None);
-        assert_eq!(s.pending_color.as_deref(), Some("#112233BF"));
-        assert_eq!(s.store.load().unwrap().dock_color, "#1E3A8ABF");
-        s.flush_color();
         activate(&mut s, "max_results", 99);
         s.flush_slider();
         let c = s.store.load().unwrap();
         assert_eq!(c.theme, Theme::Dark);
         assert_eq!(c.backdrop, Backdrop::Mica);
-        assert_eq!(c.dock_margin, 24);
         assert_eq!(c.max_results, 20);
-        assert_eq!(c.dock_color, "#112233BF");
-        let red = s.controls.iter().find(|c| c.id == "red").unwrap().rect;
-        let alpha = s.controls.iter().find(|c| c.id == "alpha").unwrap().rect;
-        assert_eq!(red.top, alpha.top);
-        assert!(red.right <= alpha.left);
-        s.edit_color("#AABBCCDD", None);
-        s.cancel_color();
-        s.flush_color();
-        assert_eq!(s.store.load().unwrap().dock_color, "#112233BF");
-        s.edit_color("256", Some("green"));
-        assert!(s.error.is_some());
-        s.error = None;
         s.page = 2;
         s.rebuild();
         activate(&mut s, "show_recent", 1);
@@ -2149,7 +1882,7 @@ mod tests {
         let index = s.config.file_search_exclude.iter().position(|v| v == "sample").unwrap();
         activate(&mut s, &format!("remove:{index}"), 1);
         assert!(!s.store.load().unwrap().file_search_exclude.contains(&"sample".into()));
-        for page in 0..4 {
+        for page in 0..3 {
             s.page = page;
             s.rebuild();
             let expected: Vec<_> = s
@@ -2183,7 +1916,6 @@ mod tests {
                 "nav:0",
                 "nav:1",
                 "nav:2",
-                "nav:3",
                 "theme",
                 "backdrop",
                 "transparency",
@@ -2192,28 +1924,9 @@ mod tests {
                 "dark_mode_schedule",
                 "dark_mode_light_at",
                 "dark_mode_dark_at",
-                "advanced",
-                "dock_margin",
-                "custom-color",
-                "picker",
-                "preset",
-                "dock_color_hex",
-                "red",
-                "green",
-                "blue",
-                "alpha",
                 "max_results"
             ]
         );
-        let before = std::fs::read_to_string(&s.store.path).unwrap();
-        s.page = 3;
-        s.rebuild();
-        assert!(
-            s.controls
-                .iter()
-                .any(|c| c.id == "update-action" && c.label == crate::i18n::tr("Updates"))
-        );
-        assert_eq!(before, std::fs::read_to_string(&s.store.path).unwrap());
         s.welcome = Some(0);
         s.rebuild();
         assert_eq!(
@@ -2238,12 +1951,8 @@ mod tests {
         assert!(s.store.load().unwrap().win_key);
         assert!(!s.controls.iter().find(|c| c.id == "hotkey").unwrap().focusable());
         activate(&mut s, "win_key", 1);
-        activate(&mut s, "hide_taskbar", 1);
-        activate(&mut s, "position", 1);
         activate(&mut s, "check_for_updates", 1);
         let c = s.store.load().unwrap();
-        assert!(c.hide_taskbar);
-        assert_eq!(c.position, Position::Center);
         assert!(c.check_for_updates);
         let saved = std::fs::read_to_string(&s.store.path).unwrap();
         assert!(saved.contains("# user comment"));
@@ -2308,16 +2017,9 @@ mod tests {
     }
 
     #[test]
-    fn general_position_dependency_and_shortcut_validation_round_trip() {
+    fn general_shortcut_validation_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = fixture(dir.path().join("config.toml"));
-        s.config.dock = true;
-        s.config.dock_edge = "right".into();
-        s.rebuild();
-        assert!(!s.controls.iter().find(|c| c.id == "position").unwrap().enabled);
-        s.config.dock = false;
-        s.rebuild();
-        assert!(s.controls.iter().find(|c| c.id == "position").unwrap().enabled);
         let i = s.controls.iter().position(|c| c.id == "hotkey").unwrap();
         s.focus_to(Some(i));
         s.editor.select_all();
@@ -2333,7 +2035,7 @@ mod tests {
     }
     #[test]
     fn page_request_has_stable_bounded_wire_values() {
-        assert_eq!(page_arg(&["--page".into(), "ABOUT".into()]), 3);
+        assert_eq!(page_arg(&["--page".into(), "ABOUT".into()]), 0);
         assert_eq!(page_arg(&["--page".into(), "unknown".into()]), 0);
         assert_eq!(page_arg(&["--page".into()]), 0);
     }

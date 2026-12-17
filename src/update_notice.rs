@@ -120,7 +120,6 @@ impl Checks {
             self.pending = Some(rx);
         } else {
             self.record(hwnd, CheckOutcome::Failed("updater didn't start"));
-            crate::native_settings::post_update_notice();
         }
     }
 

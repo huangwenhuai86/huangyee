@@ -650,7 +650,7 @@ struct State {
     /// The app's menu windows seen since the right-click. Once the last one
     /// closes, the flyout closes too.
     flyout_menus: Vec<HWND>,
-    /// Whether the last press landed on Wisp's own windows, so a menu that
+    /// Whether the last press landed on Huangyee's own windows, so a menu that
     /// closes because of it leaves the flyout open.
     flyout_own_press: bool,
     /// Watches Win32 menu popups and mouse presses while a menu is shown.
@@ -1087,7 +1087,7 @@ impl Dock {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
-            lpszClassName: w!("Wisp.Dock"),
+            lpszClassName: w!("Huangyee.Dock"),
             hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
             ..Default::default()
         };
@@ -1104,7 +1104,7 @@ impl Dock {
                 CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                     class.lpszClassName,
-                    w!("Wisp Dock"),
+                    w!("Huangyee Dock"),
                     WS_POPUP | WS_CAPTION,
                     0,
                     0,
@@ -1137,7 +1137,7 @@ impl Dock {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(popup_wndproc),
             hInstance: instance.into(),
-            lpszClassName: w!("Wisp.DockPopup"),
+            lpszClassName: w!("Huangyee.DockPopup"),
             hCursor: class.hCursor,
             // Which popup a window is: see `Popup`.
             cbWndExtra: size_of::<isize>() as i32,
@@ -1152,13 +1152,13 @@ impl Dock {
             (
                 Popup::Tip,
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                w!("Wisp Dock tooltip"),
+                w!("Huangyee Dock tooltip"),
             ),
             // The window list takes clicks, but not the focus.
             (
                 Popup::Windows,
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                w!("Wisp Dock windows"),
+                w!("Huangyee Dock windows"),
             ),
         ] {
             let window = unsafe {
@@ -1604,7 +1604,7 @@ impl Dock {
         });
     }
 
-    /// Keeps notification icons reaching Wisp after Explorer shows its taskbar.
+    /// Keeps notification icons reaching Huangyee after Explorer shows its taskbar.
     pub fn outrank_tray(&self) {
         self.update(Some("outrank_tray"), move |s| {
             if let Some(host) = &s.tray_host {

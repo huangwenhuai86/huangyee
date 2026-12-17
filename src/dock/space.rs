@@ -2,7 +2,7 @@
 //! dock's edge of the primary screen. Windows keeps maximized windows out of
 //! an app bar's space, shares the screen edge with other app bars, follows
 //! display changes, and gives the space back when the app bar is removed or
-//! Wisp exits.
+//! Huangyee exits.
 
 use std::cell::Cell;
 use std::os::windows::io::AsRawHandle;
@@ -167,7 +167,7 @@ impl DockSpace {
             let left = deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
             let wait = unsafe { MsgWaitForMultipleObjectsEx(Some(&handle), left, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE) };
             // The thread ended, or did not in time: Windows drops the app bar
-            // with its window when Wisp exits.
+            // with its window when Huangyee exits.
             if wait.0 != WAIT_OBJECT_0.0 + 1 {
                 break;
             }
@@ -231,7 +231,7 @@ fn run(edge: Edge, extent: f32, owner: usize, ready: mpsc::Sender<std::result::R
 fn create() -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("WispDockSpace");
+        let class = w!("HuangyeeDockSpace");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(space_proc),
             hInstance: instance.into(),
@@ -374,7 +374,7 @@ struct WireMessage {
 
 /// `SHAppBarMessage`, sent straight to Explorer's taskbar with the shared
 /// block in Explorer's process. `SHAppBarMessage` finds the dock's tray
-/// proxy instead and puts the block in Wisp's process; Explorer then answers
+/// proxy instead and puts the block in Huangyee's process; Explorer then answers
 /// `ABM_SETPOS` without working the work area out again, so maximized
 /// windows would cover the dock until something else made it.
 fn send(message: u32, data: &mut APPBARDATA) -> usize {

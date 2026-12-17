@@ -105,10 +105,10 @@ pub enum Command {
     FocusWindow(isize),
     CloseWindow(isize),
     Power(Power),
-    /// Quits Wisp. The launcher handles it, so the worker never sees it.
+    /// Quits Huangyee. The launcher handles it, so the worker never sees it.
     Quit,
-    /// Opens Wisp's own Settings. The launcher handles it too.
-    WispSettings,
+    /// Opens Huangyee's own Settings. The launcher handles it too.
+    HuangyeeSettings,
 }
 
 impl Command {
@@ -121,7 +121,7 @@ impl Command {
                 | Command::WindowControl(_, _)
                 | Command::Power(_)
                 | Command::Quit
-                | Command::WispSettings
+                | Command::HuangyeeSettings
         )
     }
 }
@@ -322,7 +322,7 @@ fn worker(
                             Command::FocusWindow(hwnd) => open_windows::focus(*hwnd),
                             Command::CloseWindow(hwnd) => open_windows::close(*hwnd),
                             Command::Power(power) => power::run(*power),
-                            Command::Quit | Command::WispSettings | Command::RadioView(_) | Command::RadioSelect(_) => {
+                            Command::Quit | Command::HuangyeeSettings | Command::RadioView(_) | Command::RadioSelect(_) => {
                                 Ok(())
                             }
                         }
@@ -902,7 +902,7 @@ fn power_items_with_capability(query: &str, can_hibernate: bool) -> Vec<ResultIt
         .collect()
 }
 
-/// Wisp's own Settings, for `wisp`, `settings` or `wisp settings`, so they
+/// Huangyee's own Settings, for `wisp`, `settings` or `wisp settings`, so they
 /// don't need the tray icon, which is hidden with the taskbar.
 fn wisp_settings_item(query: &str) -> Option<ResultItem> {
     if query.chars().count() < 3 {
@@ -923,7 +923,7 @@ fn wisp_settings_item(query: &str) -> Option<ResultItem> {
         row(
             format!("{} {}", crate::channel::NAME, crate::i18n::tr("Settings")),
             crate::i18n::tr("Theme, shortcut, dock and more"),
-            Action::Command(Command::WispSettings),
+            Action::Command(Command::HuangyeeSettings),
         )
         .glyph(glyph::SETTINGS)
         .verb(crate::i18n::tr("Open"))

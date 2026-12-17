@@ -71,7 +71,7 @@ pub fn dispatch(args: &[String]) -> Result<bool, String> {
     }
     let dir = exe
         .parent()
-        .ok_or_else(|| crate::i18n::tr("Cannot find the Wisp folder.").to_owned())?;
+        .ok_or_else(|| crate::i18n::tr("Cannot find the Huangyee folder.").to_owned())?;
     unsafe {
         if let Ok(hwnd) = FindWindowW(crate::channel::LAUNCHER_CLASS, None)
             && same_install_window(hwnd, dir)
@@ -98,6 +98,6 @@ pub fn dispatch(args: &[String]) -> Result<bool, String> {
     }
     command
         .spawn()
-        .map_err(|e| crate::i18n::fmt("Cannot open Wisp Settings: {e}", &[("e", &e)]))?;
+        .map_err(|e| crate::i18n::fmt("Cannot open Huangyee Settings: {e}", &[("e", &e)]))?;
     Ok(true)
 }

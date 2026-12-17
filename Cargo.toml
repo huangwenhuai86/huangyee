@@ -102,7 +102,7 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# Local Wisp Nightly installs: thin LTO and parallel codegen rebuild about
+# Local Huangyee Nightly installs: thin LTO and parallel codegen rebuild about
 # three times faster than release, for a slightly larger exe. Releases and
 # benchmarks keep the release profile.
 [profile.nightly]

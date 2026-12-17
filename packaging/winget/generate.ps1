@@ -37,7 +37,7 @@ PackageVersion: $version
 PackageLocale: en-US
 Publisher: Sumir Seth
 PublisherUrl: https://github.com/SumirSeth
-PackageName: Wisp
+PackageName: Huangyee
 PackageUrl: $repo
 License: MIT
 LicenseUrl: $repo/blob/$Tag/LICENSE
@@ -75,6 +75,6 @@ $manifest.architecture.'64bit'.url = "$url#/wisp.exe"
 $manifest.architecture.'64bit'.hash = $sha256.ToLowerInvariant()
 $manifest.PSObject.Properties.Remove('extract_dir')
 $manifest.autoupdate.PSObject.Properties.Remove('extract_dir')
-$manifest.shortcuts = @(@('wisp.exe', 'Wisp'), @('wisp.exe', 'Wisp Settings', '--settings'))
+$manifest.shortcuts = @(@('wisp.exe', 'Huangyee'), @('wisp.exe', 'Huangyee Settings', '--settings'))
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 (Join-Path $scoop 'wisp.json')
 Write-Output "Generated winget $version ($sha256) in $winget and Scoop in $scoop."

@@ -1,11 +1,11 @@
-# Builds Wisp Nightly and installs it beside stable Wisp.
-# Nightly uses %LOCALAPPDATA%\Programs\Wisp Nightly and %APPDATA%\wisp-nightly,
+# Builds Huangyee Nightly and installs it beside stable Huangyee.
+# Nightly uses %LOCALAPPDATA%\Programs\Huangyee Nightly and %APPDATA%\wisp-nightly,
 # so it never touches the stable install or its config.
 param([switch]$NoBuild, [switch]$NoLaunch)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $target = Join-Path $repo 'target\nightly'
-$dir = Join-Path $env:LOCALAPPDATA 'Programs\Wisp Nightly'
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\Huangyee Nightly'
 $data = Join-Path $env:APPDATA 'wisp-nightly'
 
 if (-not $NoBuild) {
@@ -23,7 +23,7 @@ if (Test-Path $exe) {
     do {
         $running = @(Get-Process -Name wisp -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
         if (-not $running.Count) { break }
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'Wisp Nightly did not exit; no files were changed.' }
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Huangyee Nightly did not exit; no files were changed.' }
         Start-Sleep -Milliseconds 100
     } while ($true)
 }
@@ -52,11 +52,11 @@ hide_taskbar = true
 }
 
 $shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut((Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Wisp Nightly.lnk'))
+$link = $shell.CreateShortcut((Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Huangyee Nightly.lnk'))
 $link.TargetPath = $exe
 $link.WorkingDirectory = $dir
-$link.Description = 'Wisp Nightly'
+$link.Description = 'Huangyee Nightly'
 $link.Save()
 
 if (-not $NoLaunch) { Start-Process $exe }
-"Installed Wisp Nightly to $dir (config: $config)"
+"Installed Huangyee Nightly to $dir (config: $config)"

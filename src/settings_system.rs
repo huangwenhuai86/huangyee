@@ -22,7 +22,7 @@ pub use crate::system::autostart_enabled;
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     crate::system::set_autostart(enabled).map_err(|error| {
         if enabled {
-            format!("Cannot start Wisp with Windows: {error}")
+            format!("Cannot start Huangyee with Windows: {error}")
         } else {
             format!("Cannot turn off Start with Windows: {error}")
         }

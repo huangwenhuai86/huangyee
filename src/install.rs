@@ -63,7 +63,7 @@ pub fn current_manager() -> Option<Manager> {
     manager(&exe, local.as_deref(), program_files.as_deref(), scoop.as_deref())
 }
 
-/// Use Scoop's junction for Wisp autostart so upgrades can remove old versions.
+/// Use Scoop's junction for Huangyee autostart so upgrades can remove old versions.
 pub fn autostart_path(exe: &Path, scoop: Option<&Path>) -> PathBuf {
     if manager(exe, None, None, scoop) != Some(Manager::Scoop) {
         return exe.to_path_buf();
@@ -152,12 +152,12 @@ mod tests {
             );
         }
         assert_eq!(
-            autostart_path(Path::new(r"C:\Users\Me\scoop\apps\Wisp\0.6.0\wisp.exe"), None),
-            PathBuf::from(r"C:\Users\Me\scoop\apps\Wisp\current\wisp.exe")
+            autostart_path(Path::new(r"C:\Users\Me\scoop\apps\wisp\0.6.0\wisp.exe"), None),
+            PathBuf::from(r"C:\Users\Me\scoop\apps\wisp\current\wisp.exe")
         );
         for path in [
             r"D:\Tools\apps\another\0.6.0\wisp.exe",
-            r"C:\Wisp\wisp.exe",
+            r"C:\Huangyee\wisp.exe",
             r"C:\Program Files\WinGet\Packages\SumirSeth.Wisp_source\wisp.exe",
         ] {
             assert_eq!(autostart_path(Path::new(path), scoop), PathBuf::from(path));

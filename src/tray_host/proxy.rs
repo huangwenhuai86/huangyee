@@ -20,9 +20,9 @@ use super::model::{self, Owner, Promotion};
 use super::wire::{self, Notify};
 use super::{OwnedIcon, Shared, lock};
 
-/// Marks our window so Wisp and its watchdog never mistake it for Explorer's.
-pub const PROXY_PROP: PCWSTR = w!("Wisp.TrayProxy");
-const CONTROL_CLASS: PCWSTR = w!("Wisp.TrayHost");
+/// Marks our window so Huangyee and its watchdog never mistake it for Explorer's.
+pub const PROXY_PROP: PCWSTR = w!("Huangyee.TrayProxy");
+const CONTROL_CLASS: PCWSTR = w!("Huangyee.TrayHost");
 const TRAY_CLASS: PCWSTR = w!("Shell_TrayWnd");
 pub(super) use crate::messages::WM_OUTRANK;
 /// Checks Explorer, our FindWindow ordering and icon owners.
@@ -34,7 +34,7 @@ const OUTRANKED_REFRESH: u32 = 3;
 /// Rereads promotion settings after they settle.
 const SETTINGS_TIMER: usize = 2;
 /// Watches FindWindow closely while apps answer a refresh. Answers can reach
-/// Explorer while it briefly outranks the proxy, such as while Wisp hides the
+/// Explorer while it briefly outranks the proxy, such as while Huangyee hides the
 /// taskbar, and those icons would be missing. Only then are apps asked again,
 /// since each request makes some apps remove and re-add their icons.
 const WATCH_TIMER: usize = 3;
@@ -98,7 +98,7 @@ struct Host {
     proxy: Option<HWND>,
     explorer: Option<Explorer>,
     taskbar_created: u32,
-    /// Held so only one Wisp hosts the notification area.
+    /// Held so only one Huangyee hosts the notification area.
     _mutex: Owned<HANDLE>,
     settings: Option<Owned<HKEY>>,
     settings_event: Owned<HANDLE>,
@@ -132,9 +132,9 @@ pub(super) fn run(shared: Arc<Shared>, ready: mpsc::Sender<Result<usize, String>
 
 fn setup(shared: Arc<Shared>) -> Result<Host, String> {
     unsafe {
-        let mutex = Owned::new(CreateMutexW(None, false, w!(r"Local\Wisp.TrayHost")).map_err(|e| e.message())?);
+        let mutex = Owned::new(CreateMutexW(None, false, w!(r"Local\Huangyee.TrayHost")).map_err(|e| e.message())?);
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            return Err("Another Wisp already hosts the notification area".into());
+            return Err("Another Huangyee already hosts the notification area".into());
         }
         let instance: HINSTANCE = GetModuleHandleW(None).map_err(|e| e.message())?.into();
         let procs: [(PCWSTR, WNDPROC); 2] = [
@@ -157,7 +157,7 @@ fn setup(shared: Arc<Shared>) -> Result<Host, String> {
         let control = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             CONTROL_CLASS,
-            w!("Wisp tray host"),
+            w!("Huangyee tray host"),
             WS_POPUP,
             0,
             0,
@@ -983,7 +983,7 @@ mod tests {
         for second in [1, 2] {
             let now = start + Duration::from_secs(second);
             refresh.observe_loss(now);
-            // Wisp immediately repaired the order before the periodic check.
+            // Huangyee immediately repaired the order before the periodic check.
             assert_eq!(refresh.next(now, true), RefreshAction::Wait);
         }
         let end = start + WATCH_FOR;

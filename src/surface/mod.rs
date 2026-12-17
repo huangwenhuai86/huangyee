@@ -1,11 +1,11 @@
-//! Surfaces: small interfaces that Wisp composes for an intent, instead of a
+//! Surfaces: small interfaces that Huangyee composes for an intent, instead of a
 //! list of results. "Sound" shows the volume, the output devices and each
 //! app's volume; "Now" shows the time, battery, radios and what is playing.
 //!
 //! A surface is a spec: a title, keywords and a list of parts. Each part names
-//! something Wisp can read and change, such as `volume` or `wifi`, never code.
-//! Wisp resolves the parts against the latest state into widgets, so a surface
-//! stays live, and a spec can only use actions that Wisp already has. Specs
+//! something Huangyee can read and change, such as `volume` or `wifi`, never code.
+//! Huangyee resolves the parts against the latest state into widgets, so a surface
+//! stays live, and a spec can only use actions that Huangyee already has. Specs
 //! are TOML; built-in ones ship in the executable, and users can add their own
 //! in `%APPDATA%\wisp\surfaces`.
 
@@ -339,11 +339,11 @@ impl Library {
                     .any(|keyword| keyword.to_lowercase().starts_with(&query))
             })
             .map(|(index, spec)| {
-                // Says it is Wisp's own panel, since a Settings page often has the same title.
+                // Says it is Huangyee's own panel, since a Settings page often has the same title.
                 let subtitle = if spec.description.is_empty() {
-                    crate::i18n::tr("Wisp panel").to_owned()
+                    crate::i18n::tr("Huangyee panel").to_owned()
                 } else {
-                    crate::i18n::fmt_ordered("Wisp panel · {}", &[&spec.description])
+                    crate::i18n::fmt_ordered("Huangyee panel · {}", &[&spec.description])
                 };
                 ResultItem::new(Kind::Command, spec.title.clone(), subtitle, Action::Surface(index))
                     .glyph(GLYPH)
