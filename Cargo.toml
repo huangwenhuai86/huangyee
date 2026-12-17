@@ -1,0 +1,111 @@
+[package]
+name = "huangyee"
+version = "0.10.1"
+edition = "2024"
+description = "Minimal launcher: Everything search + time-based light/dark theme"
+license = "MIT"
+authors = ["Sumir Seth"]
+repository = "https://github.com/SumirSeth/wisp"
+readme = "README.md"
+keywords = ["dock", "launcher", "taskbar", "windows", "productivity"]
+categories = ["command-line-utilities"]
+
+[workspace]
+members = []
+
+[features]
+# Side-by-side build with its own data folder and window names.
+nightly = []
+# Buffered QPC measurements and isolated capture scenarios; absent in shipping builds.
+perf-trace = ["windows/Win32_System_Performance"]
+
+[dependencies]
+serde_json = "1"
+nucleo-matcher = "0.3"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+toml_edit = "0.25"
+tempfile = "3"
+windows-core = "0.62"
+windows-collections = "0.3"
+windows-numerics = "0.3"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Devices_Bluetooth",
+    "Devices_Enumeration",
+    "Devices_Radios",
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Display",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Devices_Properties",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Networking_WinHttp",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Search",
+    "Win32_System_Shutdown",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Local Wisp Nightly installs: thin LTO and parallel codegen rebuild about
+# three times faster than release, for a slightly larger exe. Releases and
+# benchmarks keep the release profile.
+[profile.nightly]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

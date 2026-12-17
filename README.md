@@ -1,0 +1,247 @@
+<p align="center">
+  <img src="assets/icon.svg" width="96" height="96" alt="Wisp logo">
+</p>
+
+<h1 align="center">Wisp</h1>
+
+<p align="center">
+  <b>A fast launcher for Windows, with a dock that can replace the taskbar.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/SumirSeth/wisp/releases/latest"><img src="https://img.shields.io/github/v/release/SumirSeth/wisp?style=flat-square&color=0891b2" alt="Latest release"></a>
+  <a href="https://github.com/SumirSeth/wisp/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/SumirSeth/wisp/ci.yml?branch=main&style=flat-square" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/SumirSeth/wisp?style=flat-square" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2011-0078d4?style=flat-square" alt="Windows 11">
+</p>
+
+<p align="center">
+  <img src="assets/dock-to-launcher.webp" width="700" alt="The dock slides up, then grows into the launcher">
+</p>
+
+Wisp is a keyboard launcher for Windows 11: press <kbd>Alt</kbd>+<kbd>Space</kbd>, type, press <kbd>Enter</kbd>. Its optional dock hides the taskbar and takes its place, and grows into the launcher when you open it.
+
+Wisp is one 2.9 MB executable, written in Rust with Win32 and Direct2D. It needs no .NET, web view or PowerToys.
+
+## Features
+
+- **Launcher**: finds apps, files and open windows, calculates, runs commands, and searches the web.
+- **File search**: file names from the Windows Search index, or from [Everything](https://www.voidtools.com/) on every drive when it's running.
+- **System commands**: Wi-Fi, Bluetooth, volume, audio output, media, Night Light, dark mode, power, and the window you opened the launcher over.
+- **Dock**: running and pinned apps, with window previews on hover and Jump Lists on right-click. It sits on the bottom, left or right edge, and autohides or stays visible.
+- **Status**: sound, battery, Wi-Fi and Bluetooth, grouped, as separate icons, or hidden.
+- **Clock**: a focus timer, and a card with this month's calendar and the time in other cities.
+- **Tray icons**: the same icons and clicks as on the taskbar.
+- **Arrange it**: drag apps and whole sections of the dock into any order.
+- **Now**: a panel for time, battery, Wi-Fi networks, Bluetooth devices, brightness, volume and media.
+- **Look**: light and dark themes, acrylic, mica or solid backdrops, and your own dock and highlight colors.
+- **Win key**: optionally opens Wisp instead of Start.
+- **Updates**: a daily check, and one-click updates from Settings.
+
+## Install
+
+1. Download `wisp-vX.Y.Z-x86_64.exe` from the [latest release](https://github.com/SumirSeth/wisp/releases/latest).
+2. Save it as `wisp.exe` in `%LOCALAPPDATA%\Programs\Wisp`.
+3. Run `wisp.exe`. Setup opens to check your shortcut and **Start with Windows**.
+
+To update, select **Install and restart** on the **About** page in Settings.
+
+> [!NOTE]
+> Wisp is not code-signed. If SmartScreen warns you, select **More info → Run anyway**.
+
+> [!NOTE]
+> PowerToys Run also uses <kbd>Alt</kbd>+<kbd>Space</kbd>. Turn it off, or change Wisp's shortcut.
+
+## Usage
+
+### Launcher
+
+<p align="center">
+  <img src="assets/screenshot-launcher.png" width="700" alt="The launcher searching for apps">
+</p>
+
+Apps you opened recently rank higher. With the box empty, the launcher shows them.
+
+| Type | To |
+| --- | --- |
+| `code` | Find apps, then files. `vsc` finds Visual Studio Code. |
+| `cmd` · `taskmgr` · `regedit` | Find Windows tools by program name, in any Windows language |
+| `?invoice` | Find files only |
+| `^vis` · `term$` · `'note` · `!edge` | Match the start · the end · exactly · exclude |
+| `w code` | Switch to an open window |
+| `sqrt(2) * 10` | Calculate. <kbd>Enter</kbd> copies the result. |
+| `> ipconfig` | Run a command in Command Prompt |
+| `wifi off` · `bt` · `vol 40` · `mute` | Change a setting. <kbd>Tab</kbd> lists networks, devices or outputs. |
+| `night light` · `night light off` | Turn Night Light on or off |
+| `theme` · `dark mode` · `light mode` | Switch Windows and apps between dark and light mode |
+| `minimize` · `maximize` · `restore` · `close window` · `always on top` | Control the window you opened the launcher over |
+| `play` · `pause` · `next` | Control media |
+| `lock` · `sleep` · `hibernate` · `restart` · `shut down` | Lock or power off. Hibernate appears when Windows allows it. Some ask for a second <kbd>Enter</kbd>. |
+| `time tokyo` · `date` | Copy a time or the date |
+| `display` · `colors` · … | Open that Windows Settings page |
+| `now` · `sound` | Open the status and audio panels |
+| `wisp` · `settings` | Open Wisp's Settings |
+| `quit` | Quit Wisp |
+| Anything else | Search the web |
+
+| Key | To |
+| --- | --- |
+| <kbd>Alt</kbd>+<kbd>Space</kbd> | Show or hide the launcher |
+| <kbd>Enter</kbd> | Open the selected result |
+| <kbd>Tab</kbd> or right-click a result | Show more actions, such as **Run as administrator** |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | Run as administrator |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Show in File Explorer |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the path |
+| <kbd>Esc</kbd> | Close |
+
+To pin an app, select its result, press <kbd>Tab</kbd>, then choose **Pin to dock**.
+
+Drag a result out of the launcher to drop it elsewhere: a file into a chat or a folder, an app onto the desktop, text into a text box.
+
+To open Wisp with the Windows key, turn on **Use Win key** in Settings. It replaces your shortcut. Windows shortcuts such as <kbd>Win</kbd>+<kbd>E</kbd> still work. While an elevated app is in front, the key may open Start.
+
+### Now
+
+Type `now`, or click the status icons in the dock. **Now** has tiles for Wi-Fi, Bluetooth, Night light, Dark mode, Mute and Power saver beside what's playing, with time and battery above and brightness and volume below. The footer has Lock, Sleep, Restart, Shut down and Settings.
+
+Click a Wi-Fi or Bluetooth tile to turn it on or off. Its **›** lists networks or devices. The output name beside volume opens **Sound**, with outputs and app volumes. Press <kbd>Esc</kbd> to go back.
+
+Type `wifi` or `bluetooth` to go straight to a list.
+
+### Dock
+
+The dock appears when the pointer touches its screen edge, and hides when you move away. In Settings:
+
+- **Keep the dock visible** keeps it on screen. Maximized windows stop clear of it.
+- **Hide only when windows overlap** keeps it shown on an empty desktop.
+- **Show over fullscreen apps** lets its edge reveal it over fullscreen apps. Exclusive fullscreen games may still block it.
+- **Edge** puts it on the bottom, left or right. Down a side it becomes a column, its clock shows only the time, and the launcher opens beside it.
+
+| Do this | To |
+| --- | --- |
+| Click an app | Switch to it, or start it if it is pinned and closed |
+| Click the app in front | Minimize it |
+| Middle-click an app | Open a new window of it |
+| Hover an app | See previews of its windows. Click one to switch to it, middle-click to close it. |
+| Right-click an app | Pin or unpin it, minimize or close its windows, or open its Jump List |
+| <kbd>Win</kbd>+<kbd>1</kbd> to <kbd>Win</kbd>+<kbd>0</kbd> | Open or switch to the first ten apps. Add <kbd>Shift</kbd> for a new window. |
+| Drag an app sideways | Rearrange it; drop among pins to pin it, or among running apps to unpin it |
+| Drag the search button, a gap beside the apps, **⌄**, a status icon or the clock | Move that whole section |
+| Click a tray icon | Use it as you would on the taskbar |
+| Click **⌄** | Show the hidden tray icons |
+| Right-click **⌄** | Show the taskbar, or open taskbar settings |
+| Click a status icon | Open Now |
+| Scroll over sound | Change the volume by 2% a notch |
+| Right-click a status icon | Open its Windows settings page |
+| Click the clock | Open notifications and the calendar |
+| Scroll over the clock | Set a focus timer, 5 minutes a notch, up to 3 hours |
+| Hover the clock | See this month's calendar, the cities in `clock_zones`, and when the timer ends |
+| Scroll anywhere else | Switch virtual desktops |
+| <kbd>Shift</kbd>+scroll | Scroll through the apps |
+
+Pinned apps sit before running apps. Up to five tray icons show in the dock: the ones turned on in Windows Settings, under **Personalization > Taskbar > Other system tray icons**. The rest are behind **⌄**.
+
+Sound, battery, Wi-Fi and Bluetooth sit in one group. On a wired connection, the Wi-Fi icon shows Ethernet. In Settings, under **Status**, give any of them its own icon or hide it.
+
+If Wisp quits or crashes, the taskbar comes back with every tray icon.
+
+## Configuration
+
+Type `settings` in the launcher, or edit `%APPDATA%\wisp\config.toml`. Wisp's tray icon also has **Settings**, **Rescan apps**, **Start with Windows** and **Quit**.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `hotkey` | `"Alt+Space"` | Shows or hides the launcher |
+| `win_key` | `false` | Tap the Windows key alone to open Wisp instead of Start. Replaces `hotkey` while on. |
+| `win_number_keys` | `true` | Win+1 through Win+0 open the first ten dock apps. Add Shift for a new window. |
+| `max_results` | `8` | Results visible at once |
+| `theme` | `"system"` | `"system"`, `"dark"` or `"light"` |
+| `backdrop` | `"acrylic"` | `"acrylic"`, `"mica"` or `"solid"` |
+| `transparency` | `70` | How much of acrylic or mica shows through, from 0 to 100 |
+| `highlight_color` | `""` | The selection color, as `"#RRGGBB"`. Empty uses the Windows accent. |
+| `position` | `"bottom"` | `"bottom"` grows the launcher from the dock; `"center"` opens it in the middle |
+| `show_recent` | `true` | Shows recent apps when the box is empty |
+| `clear_search` | `false` | Starts with an empty box after you open a result |
+| `search_url` | Google | Web search URL. `{query}` is replaced by your search. |
+| `file_search` | `true` | Searches file names |
+| `file_search_everything` | `true` | Uses [Everything](https://www.voidtools.com/) when it's running, on every drive. Otherwise the Windows Search index. |
+| `file_search_exclude` | `["node_modules", …]` | Folder names file search skips. Names that start with a dot are always skipped. |
+| `check_for_updates` | `true` | Checks daily for new stable releases, except on metered connections |
+| `hide_taskbar` | `true` | Hides the Windows taskbar while Wisp runs |
+| `dock` | `true` | Shows the dock |
+| `dock_autohide` | `true` | Hides the dock until the pointer touches its edge. `false` keeps it visible. |
+| `dock_dodge_windows` | `false` | With autohide on, stays visible until a window overlaps the dock |
+| `dock_over_fullscreen` | `false` | Lets the dock's edge reveal it over fullscreen apps |
+| `dock_margin` | `9` | The gap between the dock and its edge, 0 to 24 DIP |
+| `dock_screen` | `"pointer"` | `"pointer"` follows the pointer, `"main"` is the main screen, or a screen chosen in Settings |
+| `dock_edge` | `"bottom"` | `"bottom"`, `"left"` or `"right"` |
+| `clock_zones` | `[]` | Cities whose time the clock's card shows, such as `["New York", "Tokyo"]` |
+| `dock_search_button` | `true` | Shows the search button at the start of the dock |
+| `window_list` | `"thumbnails"` | What hovering an app shows: `"thumbnails"` for previews, `"multiple"` for titles when it has several windows, `"always"` for titles, or `"off"` |
+| `dock_icon_size` | `32` | App icon size in the dock, 24–40 DIP |
+| `dock_order` | `["launcher", "apps", "tray", "status", "sound", "battery", "wifi", "bluetooth", "clock"]` | Sections from left to right |
+| `dock_status_group` | `["sound", "battery", "wifi", "bluetooth"]` | Items in the status group |
+| `dock_status_icons` | `[]` | Items with their own icon. Items in neither list are hidden. |
+| `dock_color` | `""` | The color of the dock and the launcher, as `"#RRGGBB"` or `"#RRGGBBAA"`. Empty uses the theme's colors. |
+
+To add your own panel, put a TOML file in `%APPDATA%\wisp\surfaces`. See [`src/surface/now.toml`](src/surface/now.toml) for an example.
+
+## Speed
+
+Wisp 0.2.0 against PowerToys Run 0.94 on the same PC, median of 30 runs:
+
+| | Wisp | PowerToys Run |
+| --- | --- | --- |
+| Typing → first results | **24 ms** | 200 ms |
+| Shortcut → launcher drawn | **15 ms** | 30 ms |
+| Memory | **20 MB** | 302 MB |
+| Size on disk | **2.9 MB** (0.10.1) | 794 MB |
+
+The dock grows into the launcher in 155 ms. A hidden dock uses almost no CPU. [`bench/`](bench) has the method and full results.
+
+## How it works
+
+- **Tray icons:** Wisp creates its own hidden `Shell_TrayWnd`, which apps find first. Wisp copies each icon and passes the message on to Explorer.
+- **One window:** the dock and the launcher are the same window, so the dock can grow into the launcher.
+- **Blur:** Windows turns off blur for inactive windows. The dock is never active, so it uses an older blur API that stays on.
+- **Drawing:** Direct2D draws in software. At this size it is fast and saves about 30 MB.
+- **Apps:** Wisp reads `shell:AppsFolder`, the same list Start uses.
+- **Files:** Wisp asks Everything over window messages when it's running, and the Windows Search index otherwise, on a worker thread.
+
+## Build from source
+
+Install [Rust](https://rustup.rs) and the Windows SDK, then:
+
+```sh
+git clone https://github.com/SumirSeth/wisp
+cd wisp
+cargo build --release --workspace
+```
+
+To try your changes without touching your installed Wisp, run `scripts\install-nightly.ps1`. It installs **Wisp Nightly** with its own folder, config and shortcut (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and approvers: [@SumirSeth](https://github.com/SumirSeth).
+- Reviewers: [@SumirSeth](https://github.com/SumirSeth) reviews every pull request from other [contributors](https://github.com/SumirSeth/wisp/graphs/contributors).
+
+Releases are built from this repository by GitHub Actions, and each one is approved before it's signed.
+
+## Privacy
+
+Wisp sends nothing about you or your PC. It connects to the internet only to:
+
+- Check GitHub for a new release once a day. Turn this off in Settings, under Updates.
+- Download an update when you select **Install and restart**.
+- Connect to Wi-Fi networks and Bluetooth devices you pick.
+- Open web searches and links you choose, in your browser.
+
+## License
+
+[MIT](LICENSE) © Sumir Seth

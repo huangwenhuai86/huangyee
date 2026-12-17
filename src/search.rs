@@ -1,0 +1,936 @@
+//! Ranks app, file, calculator, URL, command and web search results.
+
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
+
+use crate::calc;
+use crate::commands::Command;
+use crate::config::Config;
+use crate::files::FileHit;
+use crate::history::History;
+use crate::indexer::AppEntry;
+use crate::util;
+
+const MAX_APP_RESULTS: usize = 40;
+/// Shortest query that also searches files when it has no `?` prefix.
+const MIN_MIXED_FILE_QUERY: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    App,
+    File,
+    Folder,
+    Calc,
+    Url,
+    Shell,
+    Web,
+    /// A built-in command, such as Wi-Fi.
+    Command,
+}
+
+impl Kind {
+    /// The section this kind is listed under, from 1. Results show grouped by
+    /// section, in the order of each section's best match.
+    pub fn section(self) -> u8 {
+        match self {
+            Kind::App => 1,
+            Kind::Command => 2,
+            Kind::File | Kind::Folder => 3,
+            Kind::Calc => 4,
+            Kind::Url => 5,
+            Kind::Shell => 6,
+            Kind::Web => 7,
+        }
+    }
+
+    /// The title above the results of `section`.
+    pub fn section_title(section: u8) -> &'static str {
+        match section {
+            1 => crate::i18n::tr("Apps"),
+            2 => crate::i18n::tr("Commands"),
+            3 => crate::i18n::tr("Files and folders"),
+            4 => crate::i18n::tr("Calculator"),
+            5 => crate::i18n::tr("Links"),
+            6 => crate::i18n::tr("Run"),
+            _ => crate::i18n::tr("Web"),
+        }
+    }
+
+    /// Enter action shown beside the selected result.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Kind::App | Kind::File | Kind::Folder | Kind::Url => crate::i18n::tr("Open"),
+            Kind::Calc => crate::i18n::tr("Copy"),
+            Kind::Shell => crate::i18n::tr("Run"),
+            Kind::Web => crate::i18n::tr("Search"),
+            Kind::Command => crate::i18n::tr("Run"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Launch {
+        id: String,
+        path: Option<String>,
+        admin: bool,
+    },
+    DockPin {
+        id: String,
+        name: String,
+        path: Option<String>,
+        pinned: bool,
+    },
+    SoundView,
+    SurfaceBack,
+    Update,
+    Copy(String),
+    Open(String),
+    Shell {
+        command: String,
+        admin: bool,
+    },
+    Reveal(String),
+    Command(Command),
+    /// Opens the surface at this index in the surface library.
+    Surface(usize),
+    /// A row that only shows information, such as "Looking for networks…".
+    None,
+}
+
+/// What Tab opens on a result, besides its list of actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drill {
+    WifiNetworks,
+    BluetoothDevices,
+    AudioOutputs,
+}
+
+impl Drill {
+    /// The list's name, shown before the query while it is open.
+    pub fn title(self) -> &'static str {
+        match self {
+            Drill::WifiNetworks => crate::i18n::tr("Networks"),
+            Drill::BluetoothDevices => crate::i18n::tr("Devices"),
+            Drill::AudioOutputs => crate::i18n::tr("Output devices"),
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Drill::WifiNetworks => crate::commands::glyph::WIFI,
+            Drill::BluetoothDevices => crate::commands::glyph::BLUETOOTH,
+            Drill::AudioOutputs => crate::commands::glyph::SPEAKER,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ResultItem {
+    pub kind: Kind,
+    pub title: String,
+    pub subtitle: String,
+    /// DirectWrite highlights use UTF-16 `(start, len)` ranges in `title`.
+    pub highlights: Vec<(u32, u32)>,
+    pub action: Action,
+    /// Key into the icon map. Results without an icon show a glyph.
+    pub icon: Option<String>,
+    /// Segoe Fluent Icons glyph. Without one, the kind's glyph is used.
+    pub glyph: Option<&'static str>,
+    /// The Enter label. Without one, the kind's verb is used.
+    pub verb: Option<&'static str>,
+    pub drill: Option<Drill>,
+}
+
+impl ResultItem {
+    pub fn new(kind: Kind, title: impl Into<String>, subtitle: impl Into<String>, action: Action) -> Self {
+        ResultItem {
+            kind,
+            title: title.into(),
+            subtitle: subtitle.into(),
+            highlights: Vec::new(),
+            action,
+            icon: None,
+            glyph: None,
+            verb: None,
+            drill: None,
+        }
+    }
+
+    pub fn glyph(mut self, glyph: &'static str) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn verb(mut self, verb: &'static str) -> Self {
+        self.verb = Some(verb);
+        self
+    }
+
+    /// The Enter label shown beside the selected result.
+    pub fn enter_label(&self) -> &'static str {
+        self.verb.unwrap_or(self.kind.verb())
+    }
+
+    /// Whether Tab can open a list for this result.
+    pub fn has_more(&self) -> bool {
+        self.drill.is_some()
+            || matches!(
+                self.action,
+                Action::Surface(_) | Action::Launch { .. } | Action::Command(Command::FocusWindow(_))
+            )
+            || matches!(&self.action, Action::Shell { command, .. } if !command.is_empty())
+            || self.path().is_some()
+    }
+
+    /// The list Tab opens: the result's actions. Empty if it has none.
+    pub fn actions(&self) -> Vec<ResultItem> {
+        let mut actions = Vec::new();
+        let item = |title: &str, action: Action| ResultItem::new(self.kind, title, self.title.clone(), action);
+        match &self.action {
+            Action::Launch { id, path, .. } => {
+                actions.push(
+                    item(crate::i18n::tr("Open"), self.action.clone())
+                        .glyph("\u{E8A7}")
+                        .verb(crate::i18n::tr("Open")),
+                );
+                let admin = Action::Launch {
+                    id: id.clone(),
+                    path: path.clone(),
+                    admin: true,
+                };
+                actions.push(
+                    item(crate::i18n::tr("Run as administrator"), admin)
+                        .glyph("\u{E7EF}")
+                        .verb(crate::i18n::tr("Run")),
+                );
+            }
+            Action::Shell { command, .. } if !command.is_empty() => {
+                actions.push(
+                    item(crate::i18n::tr("Run"), self.action.clone())
+                        .glyph("\u{E756}")
+                        .verb(crate::i18n::tr("Run")),
+                );
+                let admin = Action::Shell {
+                    command: command.clone(),
+                    admin: true,
+                };
+                actions.push(
+                    item(crate::i18n::tr("Run as administrator"), admin)
+                        .glyph("\u{E7EF}")
+                        .verb(crate::i18n::tr("Run")),
+                );
+            }
+            Action::Command(Command::FocusWindow(hwnd)) => {
+                actions.push(
+                    item(crate::i18n::tr("Switch to"), self.action.clone())
+                        .glyph("\u{E8A7}")
+                        .verb(crate::i18n::tr("Switch")),
+                );
+                let close = Action::Command(Command::CloseWindow(*hwnd));
+                actions.push(
+                    item(crate::i18n::tr("Close window"), close)
+                        .glyph(crate::commands::glyph::CLOSE)
+                        .verb(crate::i18n::tr("Close")),
+                );
+            }
+            Action::Open(_) if self.path().is_some() => {
+                actions.push(
+                    item(crate::i18n::tr("Open"), self.action.clone())
+                        .glyph("\u{E8A7}")
+                        .verb(crate::i18n::tr("Open")),
+                );
+            }
+            _ => {}
+        }
+        if let Some(path) = self.path() {
+            let reveal = Action::Reveal(path.into());
+            actions.push(
+                item(crate::i18n::tr("Open file location"), reveal)
+                    .glyph("\u{E838}")
+                    .verb(crate::i18n::tr("Open")),
+            );
+            actions.push(
+                item(crate::i18n::tr("Copy path"), Action::Copy(path.into()))
+                    .glyph("\u{E8C8}")
+                    .verb(crate::i18n::tr("Copy")),
+            );
+        }
+        actions
+    }
+
+    /// Pinning is offered only for apps, including apps without an exe path.
+    pub fn dock_action(&self, pinned: bool) -> Option<ResultItem> {
+        let Action::Launch { id, path, .. } = &self.action else {
+            return None;
+        };
+        Some(
+            ResultItem::new(
+                Kind::App,
+                if pinned {
+                    crate::i18n::tr("Unpin from dock")
+                } else {
+                    crate::i18n::tr("Pin to dock")
+                },
+                self.title.clone(),
+                Action::DockPin {
+                    id: id.clone(),
+                    name: self.title.clone(),
+                    path: path.clone(),
+                    pinned: !pinned,
+                },
+            )
+            .glyph("\u{E718}")
+            .verb(if pinned {
+                crate::i18n::tr("Unpin")
+            } else {
+                crate::i18n::tr("Pin")
+            }),
+        )
+    }
+
+    /// Filesystem path of the result, for "Show in File Explorer" and "Copy path".
+    pub fn path(&self) -> Option<&str> {
+        match (&self.kind, &self.action) {
+            (Kind::App, Action::Launch { path, .. }) => path.as_deref(),
+            (Kind::File | Kind::Folder, Action::Open(path)) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// Which files a query searches, besides its other results.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FileScope<'a> {
+    None,
+    /// Files appear after apps.
+    Mixed(&'a str),
+    /// The query starts with `?`: files only.
+    Only(&'a str),
+}
+
+impl<'a> FileScope<'a> {
+    /// `results` are the query's results without files. A query that already
+    /// produced a calculator, URL or command result does not search files.
+    pub fn of(query: &'a str, results: &[ResultItem]) -> FileScope<'a> {
+        let query = query.trim();
+        if let Some(rest) = query.strip_prefix('?') {
+            let rest = rest.trim();
+            return if rest.is_empty() {
+                FileScope::None
+            } else {
+                FileScope::Only(rest)
+            };
+        }
+        let special = results
+            .iter()
+            .any(|r| matches!(r.kind, Kind::Calc | Kind::Url | Kind::Shell));
+        if special || query.chars().count() < MIN_MIXED_FILE_QUERY {
+            FileScope::None
+        } else {
+            FileScope::Mixed(query)
+        }
+    }
+}
+
+/// Fuzzy name matching shared by app and file search.
+pub struct NameMatcher {
+    matcher: Matcher,
+    buf: Vec<char>,
+    indices: Vec<u32>,
+}
+
+impl NameMatcher {
+    pub fn new() -> Self {
+        Self {
+            matcher: Matcher::new(MatcherConfig::DEFAULT),
+            buf: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
+
+    /// Scores `text` against `pattern`. Returns `None` for no match or a
+    /// scattered match; otherwise the score and the UTF-16 highlight ranges.
+    pub fn score(&mut self, pattern: &Pattern, text: &str) -> Option<(u32, Vec<(u32, u32)>)> {
+        self.score_words(pattern, text, 1)
+    }
+
+    /// Like [`NameMatcher::score`], but each of `words` query words may match
+    /// inside a word once, as file names often hide words mid-word
+    /// (`2024 report` in `Q32024_bugreporting.pdf`).
+    pub fn score_words(&mut self, pattern: &Pattern, text: &str, words: usize) -> Option<(u32, Vec<(u32, u32)>)> {
+        self.indices.clear();
+        let score = pattern.indices(haystack(text, &mut self.buf), &mut self.matcher, &mut self.indices)?;
+        self.indices.sort_unstable();
+        self.indices.dedup();
+        is_clean_match(text, &self.indices, words.max(1)).then(|| (score, utf16_ranges(text, &self.indices)))
+    }
+}
+
+pub struct Searcher {
+    names: NameMatcher,
+}
+
+impl Searcher {
+    pub fn new() -> Self {
+        Self {
+            names: NameMatcher::new(),
+        }
+    }
+
+    pub fn search(&mut self, query: &str, apps: &[AppEntry], history: &History, config: &Config) -> Vec<ResultItem> {
+        let query = query.trim();
+        let now = util::now_secs();
+        let mut results = Vec::new();
+
+        if query.is_empty() {
+            if config.show_recent {
+                let mut recent: Vec<_> = apps
+                    .iter()
+                    .map(|app| (history.boost(&app.id, now), app))
+                    .filter(|(boost, _)| *boost > 0)
+                    .collect();
+                recent.sort_by_key(|&(boost, _)| std::cmp::Reverse(boost));
+                results.extend(
+                    recent
+                        .into_iter()
+                        .take(config.max_results)
+                        .map(|(_, app)| app_result(app, Vec::new())),
+                );
+            }
+            return results;
+        }
+
+        // File-only queries get their results from the file search worker.
+        if query.starts_with('?') {
+            return results;
+        }
+
+        if let Some(command) = query.strip_prefix('>') {
+            let command = command.trim();
+            results.push(ResultItem::new(
+                Kind::Shell,
+                if command.is_empty() {
+                    crate::i18n::tr("Type a command to run")
+                } else {
+                    command
+                },
+                crate::i18n::tr("Command Prompt · Tab to run as administrator"),
+                Action::Shell {
+                    command: command.into(),
+                    admin: false,
+                },
+            ));
+            return results;
+        }
+
+        if let Some(value) = calc::evaluate(query) {
+            let text = calc::format(value);
+            results.push(ResultItem::new(
+                Kind::Calc,
+                text.clone(),
+                crate::i18n::fmt("{query} · Enter to copy", &[("query", &query)]),
+                Action::Copy(text),
+            ));
+        }
+
+        if let Some(url) = as_url(query) {
+            results.push(ResultItem::new(
+                Kind::Url,
+                url.clone(),
+                crate::i18n::tr("Open in browser"),
+                Action::Open(url),
+            ));
+        }
+
+        let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+        let lower = query.to_lowercase();
+        let mut scored: Vec<_> = apps
+            .iter()
+            .filter_map(|app| {
+                let mut best = self.names.score(&pattern, &app.name).map(|(score, highlights)| {
+                    // Lowercased only for names that match: most apps don't.
+                    let name = app.name.to_lowercase();
+                    (
+                        name == lower,
+                        score + if name.starts_with(&lower) { 40 } else { 0 },
+                        highlights,
+                    )
+                });
+                // Aliases are literal prefixes only: no fuzzy path/extension matches.
+                for alias in &app.aliases {
+                    if !alias.starts_with(&lower) {
+                        continue;
+                    }
+                    if let Some((score, _)) = self.names.score(&pattern, alias) {
+                        let candidate = (alias == &lower, score + 40, Vec::new());
+                        if best.as_ref().is_none_or(|b| (candidate.0, candidate.1) > (b.0, b.1)) {
+                            best = Some(candidate);
+                        }
+                    }
+                }
+                let (exact, score, highlights) = best?;
+                Some((exact, score + history.boost(&app.id, now), app, highlights))
+            })
+            .collect();
+        scored.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then(b.1.cmp(&a.1))
+                .then(a.2.name.len().cmp(&b.2.name.len()))
+        });
+        for (_, _, app, highlights) in scored.into_iter().take(MAX_APP_RESULTS) {
+            results.push(app_result(app, highlights));
+        }
+
+        results.push(ResultItem::new(
+            Kind::Web,
+            crate::i18n::fmt(
+                "Search the web for \u{201C}{query}\u{201D}",
+                &[("query", &query)],
+            ),
+            host(&config.search_url).unwrap_or(crate::i18n::tr("Web search")),
+            Action::Open(config.search_url.replace("{query}", &url_encode(query))),
+        ));
+        results
+    }
+}
+
+fn app_result(app: &AppEntry, highlights: Vec<(u32, u32)>) -> ResultItem {
+    let mut item = ResultItem::new(
+        Kind::App,
+        app.name.clone(),
+        // Where the app comes from, in a word or two; "App" when Windows has no place.
+        app.path
+            .as_deref()
+            .or(app.location.as_deref())
+            .map_or_else(|| crate::i18n::tr("App").into(), app_place),
+        Action::Launch {
+            id: app.id.clone(),
+            path: app.path.clone(),
+            admin: false,
+        },
+    );
+    item.highlights = highlights;
+    item.icon = Some(app.id.clone());
+    item
+}
+
+/// A short name for where an app lives: its folder under Program Files or the
+/// user's Programs ("Epic Games"), "Windows" for system apps, "Microsoft
+/// Store" for packaged ones, else the folder that holds it.
+fn app_place(path: &str) -> String {
+    if path.starts_with("::") || path.starts_with("shell:") {
+        return "Windows".into();
+    }
+    let parts: Vec<&str> = path.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    let is = |i: usize, name: &str| parts.get(i).is_some_and(|p| p.eq_ignore_ascii_case(name));
+    if let Some(i) = (0..parts.len()).find(|&i| is(i, "WindowsApps")) {
+        return if i + 1 < parts.len() {
+            "Microsoft Store"
+        } else {
+            "Windows"
+        }
+        .into();
+    }
+    for root in ["Program Files", "Program Files (x86)", "Programs"] {
+        // The vendor's folder, when the app sits inside one.
+        if let Some(i) = (0..parts.len()).find(|&i| is(i, root))
+            && i + 2 < parts.len()
+        {
+            return parts[i + 1].into();
+        }
+    }
+    if is(1, "Windows") {
+        return "Windows".into();
+    }
+    match parts.len() {
+        0 | 1 => path.into(),
+        n => parts[n - 2].into(),
+    }
+}
+
+pub fn file_result(hit: FileHit) -> ResultItem {
+    let kind = if hit.is_folder { Kind::Folder } else { Kind::File };
+    let mut item = ResultItem::new(kind, hit.name, hit.path.clone(), Action::Open(hit.path));
+    item.highlights = hit.highlights;
+    // Programs and shortcuts show their own icon, as apps do. Other files and
+    // folders draw Wisp's file and folder icons.
+    item.icon = crate::files::is_per_file_icon(&hit.icon_key).then_some(hit.icon_key);
+    item
+}
+
+/// Uses `char` indices to match `text.chars()` when computing highlights.
+/// `Utf32Str::new` uses grapheme indices, which differ for combining marks.
+fn haystack<'a>(text: &'a str, buf: &'a mut Vec<char>) -> Utf32Str<'a> {
+    if text.is_ascii() {
+        Utf32Str::Ascii(text.as_bytes())
+    } else {
+        buf.clear();
+        buf.extend(text.chars());
+        Utf32Str::Unicode(buf)
+    }
+}
+
+/// Allows at most `allowed` groups of consecutive matched characters to start
+/// within a word. With one, accepts `vsc` for Visual Studio Code and rejects
+/// `code` for Recorder. `char_indices` must be sorted and distinct.
+fn is_clean_match(text: &str, char_indices: &[u32], allowed: usize) -> bool {
+    let mut wanted = char_indices.iter().peekable();
+    let mut previous: Option<char> = None;
+    let mut previous_matched = false;
+    let mut mid_word_runs = 0;
+    for (i, c) in text.chars().enumerate() {
+        if wanted.peek().is_none() {
+            break;
+        }
+        let matched = wanted.next_if(|&&w| w as usize == i).is_some();
+        // A run starts at a matched character that follows an unmatched one.
+        if matched && !previous_matched {
+            let word_start = previous.is_none_or(|p| !p.is_alphanumeric() || (p.is_lowercase() && c.is_uppercase()));
+            mid_word_runs += usize::from(!word_start);
+        }
+        previous = Some(c);
+        previous_matched = matched;
+    }
+    mid_word_runs <= allowed
+}
+
+/// DirectWrite needs UTF-16 ranges rather than the matcher's `char` indices.
+fn utf16_ranges(text: &str, char_indices: &[u32]) -> Vec<(u32, u32)> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    let mut wanted = char_indices.iter().peekable();
+    let mut offset = 0u32;
+    for (i, c) in text.chars().enumerate() {
+        let len = c.len_utf16() as u32;
+        if wanted.next_if(|&&w| w as usize == i).is_some() {
+            match ranges.last_mut() {
+                Some((start, l)) if *start + *l == offset => *l += len,
+                _ => ranges.push((offset, len)),
+            }
+        }
+        offset += len;
+    }
+    ranges
+}
+
+fn as_url(query: &str) -> Option<String> {
+    if query.contains(char::is_whitespace) {
+        return None;
+    }
+    let lower = query.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        Some(query.into())
+    } else if lower.starts_with("www.") && query.len() > 4 {
+        Some(format!("https://{query}"))
+    } else {
+        None
+    }
+}
+
+fn host(url: &str) -> Option<&str> {
+    let rest = url.split("://").nth(1)?;
+    rest.split(['/', '?']).next()
+}
+
+fn url_encode(s: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_show_a_short_place() {
+        for (path, place) in [
+            ("::{52205FD8-5DFB-447D-801A-D0B52F2E83E1}", "Windows"),
+            (r"C:\Windows\explorer.exe", "Windows"),
+            (r"C:\WINDOWS\system32\eventvwr.msc", "Windows"),
+            (
+                r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe",
+                "Epic Games",
+            ),
+            (r"C:\Program Files\Everything\Everything.exe", "Everything"),
+            (
+                r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+                "Microsoft VS Code",
+            ),
+            (
+                r"C:\Program Files\WindowsApps\Microsoft.Paint_11.2_x64__8wekyb3d8bbwe",
+                "Microsoft Store",
+            ),
+            (r"D:\Tools\nvim\bin\nvim.exe", "bin"),
+            (r"C:\Program Files\app.exe", "Program Files"),
+        ] {
+            assert_eq!(app_place(path), place, "{path}");
+        }
+    }
+
+    #[test]
+    fn file_names_allow_one_mid_word_match_per_word() {
+        let mut matcher = NameMatcher::new();
+        let pattern = Pattern::parse("2024 report", CaseMatching::Ignore, Normalization::Smart);
+        assert!(matcher.score(&pattern, "Q32024_bugreporting.pdf").is_none());
+        assert!(matcher.score_words(&pattern, "Q32024_bugreporting.pdf", 2).is_some());
+        let scattered = Pattern::parse("rpt", CaseMatching::Ignore, Normalization::Smart);
+        assert!(matcher.score_words(&scattered, "bugreporting.pdf", 1).is_none());
+    }
+
+    fn app(name: &str) -> AppEntry {
+        AppEntry {
+            location: None,
+            aliases: Vec::new(),
+            name: name.into(),
+            id: name.into(),
+            path: None,
+        }
+    }
+
+    #[test]
+    fn ranks_literal_aliases_without_path_or_extension_noise() {
+        let mut cmd = app("Ukazni Poziv");
+        cmd.aliases = vec!["cmd".into()];
+        let mut task = app("Upravitelj opravil");
+        task.aliases = vec!["taskmgr".into()];
+        let mut calc = app("Racunalo");
+        calc.aliases = vec!["calc".into()];
+        let apps = [app("cmd helper"), cmd, task, calc];
+        let mut searcher = Searcher::new();
+        let mut titles = |query: &str| -> Vec<String> {
+            searcher
+                .search(query, &apps, &History::default(), &Config::default())
+                .into_iter()
+                .filter(|r| r.kind == Kind::App)
+                .map(|r| r.title)
+                .collect()
+        };
+        assert_eq!(titles("CMD")[0], "Ukazni Poziv");
+        assert_eq!(titles("task"), ["Upravitelj opravil"]);
+        assert_eq!(titles("mgr"), Vec::<String>::new());
+        assert_eq!(titles("exe"), Vec::<String>::new());
+        assert_eq!(titles("system32"), Vec::<String>::new());
+        assert!(!titles("c").contains(&"Upravitelj opravil".into()));
+        let results = searcher.search("cmd", &apps, &History::default(), &Config::default());
+        assert!(results[0].highlights.is_empty());
+    }
+
+    #[test]
+    fn ranks_and_highlights_apps() {
+        let apps = [
+            app("Visual Studio Code"),
+            app("Notepad"),
+            app("Visual Studio Installer"),
+        ];
+        let mut searcher = Searcher::new();
+        let results = searcher.search("vsc", &apps, &History::default(), &Config::default());
+        assert_eq!(results[0].title, "Visual Studio Code");
+        assert_eq!(results[0].highlights, vec![(0, 1), (7, 1), (14, 1)]);
+        assert_eq!(results.last().unwrap().kind, Kind::Web);
+
+        let apps = [
+            app("Visual Studio Code"),
+            app("Sound Recorder"),
+            app("Command Palette"),
+            app("Windows Terminal"),
+            app("Notepad"),
+            app("Google Chrome"),
+            app("Character Map"),
+        ];
+        let mut titles = |query: &str| -> Vec<String> {
+            searcher
+                .search(query, &apps, &History::default(), &Config::default())
+                .into_iter()
+                .filter(|r| r.kind == Kind::App)
+                .map(|r| r.title)
+                .collect()
+        };
+        assert_eq!(titles("code"), ["Visual Studio Code"]);
+        assert_eq!(titles("note"), ["Notepad"]);
+        assert_eq!(titles("pad"), ["Notepad"]);
+        assert_eq!(titles("chr"), ["Google Chrome", "Character Map"]);
+        assert_eq!(titles("chrme"), ["Google Chrome"]);
+    }
+
+    #[test]
+    fn chooses_when_queries_search_files() {
+        let mut searcher = Searcher::new();
+        let (h, c) = (History::default(), Config::default());
+        let scope = |q: &'static str, s: &mut Searcher| {
+            let results = s.search(q, &[], &h, &c);
+            match FileScope::of(q, &results) {
+                FileScope::None => "none".to_string(),
+                FileScope::Mixed(f) => format!("mixed:{f}"),
+                FileScope::Only(f) => format!("only:{f}"),
+            }
+        };
+        assert_eq!(scope("readme", &mut searcher), "mixed:readme");
+        assert_eq!(scope("re", &mut searcher), "none");
+        assert_eq!(scope("? re", &mut searcher), "only:re");
+        assert_eq!(scope("?", &mut searcher), "none");
+        assert_eq!(scope("2 + 2", &mut searcher), "none");
+        assert_eq!(scope("> dir", &mut searcher), "none");
+        assert_eq!(scope("www.example.com", &mut searcher), "none");
+        assert!(searcher.search("?resume", &[app("Resume Builder")], &h, &c).is_empty());
+    }
+
+    #[test]
+    fn matches_fzf_style_operators() {
+        let apps = [
+            app("Visual Studio Code"),
+            app("Windows Terminal"),
+            app("Microsoft Edge"),
+            app("Edge Dev Tools"),
+        ];
+        let mut searcher = Searcher::new();
+        let mut titles = |query: &str| -> Vec<String> {
+            searcher
+                .search(query, &apps, &History::default(), &Config::default())
+                .into_iter()
+                .filter(|r| r.kind == Kind::App)
+                .map(|r| r.title)
+                .collect()
+        };
+        assert_eq!(titles("^vis"), ["Visual Studio Code"]);
+        assert_eq!(titles("terminal$"), ["Windows Terminal"]);
+        assert_eq!(titles("'edge"), ["Microsoft Edge", "Edge Dev Tools"]);
+        assert_eq!(titles("'edge !dev"), ["Microsoft Edge"]);
+    }
+
+    #[test]
+    fn highlights_unicode_app_names() {
+        let apps = [app("e\u{301}ab"), app("Café Tools"), app("日本語 Editor")];
+        let mut searcher = Searcher::new();
+        let (h, c) = (History::default(), Config::default());
+        for query in ["b", "ab", "cafe", "tools", "editor", "日本"] {
+            searcher.search(query, &apps, &h, &c);
+        }
+        let results = searcher.search("ab", &apps, &h, &c);
+        assert_eq!(results[0].title, "e\u{301}ab");
+        assert_eq!(results[0].highlights, vec![(2, 2)]);
+    }
+
+    #[test]
+    fn handles_calculations_commands_urls_and_empty_queries() {
+        let mut searcher = Searcher::new();
+        let (h, c) = (History::default(), Config::default());
+        assert_eq!(searcher.search("2+2", &[], &h, &c)[0].title, "4");
+        assert_eq!(searcher.search("> dir", &[], &h, &c)[0].kind, Kind::Shell);
+        assert_eq!(
+            searcher.search("www.rust-lang.org", &[], &h, &c)[0].title,
+            "https://www.rust-lang.org"
+        );
+        assert!(searcher.search("", &[app("Notepad")], &h, &c).is_empty());
+    }
+
+    #[test]
+    fn counts_runs_that_start_inside_a_word() {
+        // Word starts: the first character, after a non-alphanumeric one, and a camelCase hump.
+        assert!(is_clean_match("Visual Studio Code", &[0, 7, 14], 0));
+        assert!(is_clean_match("OneNote", &[3, 4, 5, 6], 0));
+        assert!(is_clean_match("7-Zip", &[2, 3], 0));
+        assert!(is_clean_match("Notepad", &[], 0));
+        // "ecor" starts inside "Recorder": one run.
+        assert!(!is_clean_match("Sound Recorder", &[7, 8, 9, 10], 0));
+        assert!(is_clean_match("Sound Recorder", &[7, 8, 9, 10], 1));
+        // Two separate runs inside words.
+        assert!(!is_clean_match("Q32024_bugreporting.pdf", &[2, 3, 4, 5, 10, 11, 12], 1));
+        assert!(is_clean_match("Q32024_bugreporting.pdf", &[2, 3, 4, 5, 10, 11, 12], 2));
+        // Indices count characters, not bytes.
+        assert!(is_clean_match("Café Tools", &[5, 6], 0));
+        assert!(!is_clean_match("Café Tools", &[3], 0));
+    }
+
+    #[test]
+    fn encodes_urls_extracts_hosts_and_converts_highlights() {
+        assert_eq!(url_encode("a b&c"), "a+b%26c");
+        assert_eq!(host("https://www.google.com/search?q={query}"), Some("www.google.com"));
+        assert_eq!(utf16_ranges("a🎉bc", &[0, 2, 3]), vec![(0, 1), (3, 2)]);
+    }
+}
+
+#[cfg(test)]
+mod dock_action_tests {
+    use super::*;
+    #[test]
+    fn apps_offer_pin_and_unpin_without_a_path() {
+        let app = ResultItem::new(
+            Kind::App,
+            "Store",
+            "",
+            Action::Launch {
+                id: "Package!App".into(),
+                path: None,
+                admin: false,
+            },
+        );
+        assert!(matches!(
+            app.dock_action(false).unwrap().action,
+            Action::DockPin {
+                pinned: true,
+                path: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            app.dock_action(true).unwrap().title,
+            crate::i18n::tr("Unpin from dock")
+        );
+        assert!(
+            ResultItem::new(Kind::File, "File", "", Action::Open("file".into()))
+                .dock_action(false)
+                .is_none()
+        );
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[test]
+    fn more_matches_available_lists() {
+        let mut drill = ResultItem::new(Kind::Command, "Wi-Fi", "", Action::Copy(String::new()));
+        drill.drill = Some(Drill::WifiNetworks);
+        assert!(drill.has_more());
+
+        let actions = [
+            Action::Copy("text".into()),
+            Action::Surface(0),
+            Action::Launch {
+                id: "app".into(),
+                path: None,
+                admin: false,
+            },
+            Action::Shell {
+                command: String::new(),
+                admin: false,
+            },
+            Action::Shell {
+                command: "dir".into(),
+                admin: false,
+            },
+            Action::Open("C:\\file.txt".into()),
+            Action::Command(Command::FocusWindow(1)),
+        ];
+        for action in actions {
+            let item = ResultItem::new(Kind::File, "Item", "", action);
+            assert_eq!(
+                item.has_more(),
+                matches!(item.action, Action::Surface(_))
+                    || !item.actions().is_empty()
+                    || item.dock_action(false).is_some()
+            );
+        }
+    }
+}

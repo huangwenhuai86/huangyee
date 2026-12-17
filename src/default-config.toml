@@ -1,0 +1,129 @@
+# Wisp config. Changes apply the next time the launcher opens.
+
+# Shortcut to show or hide the launcher.
+# Examples: "Alt+Space", "Ctrl+Shift+Space", "Win+Alt+R", "Ctrl+F12"
+hotkey = "Alt+Space"
+
+# Tap the Windows key alone to open Wisp instead of Start. Replaces hotkey
+# while on.
+win_key = false
+
+# Use Win+1 through Win+0 for dock apps. Add Shift to start a new instance.
+win_number_keys = true
+
+# Results visible at once.
+max_results = 8
+
+# The interface language: "system" follows Windows, or "en" or "zh".
+language = "system"
+
+# "system", "dark" or "light"
+theme = "system"
+
+# Launcher backdrop: "acrylic", "mica" or "solid"
+backdrop = "acrylic"
+
+# Auto dark mode switches the Windows theme on a schedule. The schedule is
+# "fixed" clock times or "sun" for sunrise and sunset, with optional minute
+# offsets. Latitude and longitude left empty estimate from the time zone.
+dark_mode_auto = true
+dark_mode_schedule = "fixed"
+dark_mode_light_at = "07:00"
+dark_mode_dark_at = "19:00"
+dark_mode_sunrise_offset = 0
+dark_mode_sunset_offset = 0
+dark_mode_lat = ""
+dark_mode_lon = ""
+
+# Where the launcher opens: "bottom" or "center"
+position = "bottom"
+
+# Show recently launched apps when the search box is empty.
+show_recent = true
+
+# Start with an empty search box after opening a result.
+clear_search = false
+
+# Web search URL. Wisp replaces {query} with the encoded search text.
+search_url = "https://www.google.com/search?q={query}"
+
+# Search file names.
+file_search = true
+
+# Search with Everything (voidtools) when it's running: every drive, and words
+# anywhere in names. Otherwise, and with false, use the Windows Search index.
+file_search_everything = true
+
+# Folder names that file search skips. It always skips files and folders
+# whose names start with a dot, such as .git.
+file_search_exclude = ["node_modules", "AppData", "site-packages", "__pycache__", "venv", "target", "dist", "build", "Cache", "Code Cache", "GPUCache", "Service Worker", "IndexedDB", "Extensions"]
+
+# Check daily for new stable releases, except on metered connections.
+check_for_updates = false
+
+# Hide the Windows taskbar while Wisp runs. The taskbar comes back when Wisp
+# quits.
+hide_taskbar = false
+
+# Show the dock: running apps, notification icons, status and the clock.
+dock = false
+
+# Hide the dock until the pointer touches its screen edge. With false, the
+# dock stays on the main screen and windows stop clear of it while the taskbar
+# is hidden.
+dock_autohide = true
+# Let the configured dock edge show the dock over fullscreen apps.
+dock_over_fullscreen = false
+# With autohide on, stay visible until a window overlaps the dock.
+dock_dodge_windows = false
+
+# The gap between the dock and its edge, in DIPs (0 to 24). 0 puts the dock
+# flush against the screen edge. With the dock kept visible, the space kept
+# for it shrinks with the gap.
+dock_margin = 9
+
+# The screen the dock shows on: "pointer", "main", or a screen chosen in
+# Settings. A chosen screen that isn't connected falls back to the main one.
+dock_screen = "pointer"
+
+# The edge the dock sits on: "bottom" (the default), "left", or "right".
+# Down a side the row becomes a column as thick as the bottom bar. Its clock
+# shows only the time and opens Notifications when clicked, as on the bottom.
+# The launcher opens beside it, centered down the screen, and windows minimize
+# to and restore from it.
+dock_edge = "bottom"
+
+# Cities whose time shows when you rest the pointer on the clock, under this
+# month, such as ["New York", "Tokyo"].
+clock_zones = []
+
+# Show the search button at the start of the dock.
+dock_search_button = true
+
+# App window list shown when hovering a running app icon:
+# "thumbnails" (live previews of the app's windows), "multiple" (titles, only
+# when the app has multiple windows), "always" (titles), or "off".
+window_list = "thumbnails"
+
+# App icons in the dock, in DIPs (24 to 40).
+dock_icon_size = 32
+
+# Sections from left to right. Drag a section in the dock to change this order.
+dock_order = ["launcher", "apps", "tray", "status", "sound", "battery", "wifi", "bluetooth", "clock"]
+
+# Status items in the group or in their own draggable slots; omitted items are hidden.
+dock_status_group = ["sound", "battery", "wifi", "bluetooth"]
+dock_status_icons = []
+
+# The color of the dock and the launcher, as "#RRGGBB", or "#RRGGBBAA" where
+# AA (00 to FF) sets how strongly the color covers the theme's acrylic. Mica
+# and solid show it at full strength. Empty uses the theme's colors.
+dock_color = ""
+
+# The highlight for selected rows, matched letters, switches and sliders, as
+# "#RRGGBB". Empty follows the Windows accent color.
+highlight_color = ""
+
+# How much of the Acrylic or Mica backdrop shows through the launcher, Now and
+# the dock, from 0 (opaque) to 100 (only the blur). Solid ignores it.
+transparency = 70

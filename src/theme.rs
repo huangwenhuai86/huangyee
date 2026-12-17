@@ -1,0 +1,932 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+
+/// The accent when Windows has none to give, for the light and dark themes.
+const FALLBACK_ACCENT: (u32, u32) = (0x73559C, 0xB9A2DA);
+
+/// The highlight color chosen in Settings, or `NO_HIGHLIGHT` for Windows' accent.
+static HIGHLIGHT: AtomicU32 = AtomicU32::new(NO_HIGHLIGHT);
+const NO_HIGHLIGHT: u32 = u32::MAX;
+
+/// Sets the highlight color every palette made after this uses, as `0xRRGGBB`.
+/// `None` follows the Windows accent color.
+pub fn set_highlight(rgb: Option<u32>) {
+    HIGHLIGHT.store(rgb.unwrap_or(NO_HIGHLIGHT), Ordering::Relaxed);
+}
+
+/// How much of the acrylic or mica backdrop shows through, 0 to 100.
+static TRANSPARENCY: AtomicU32 = AtomicU32::new(DEFAULT_TRANSPARENCY);
+pub const DEFAULT_TRANSPARENCY: u32 = 70;
+/// Gives each theme its usual fill: 40% light, 30% dark.
+const USUAL_TRANSPARENCY: u32 = 60;
+
+/// Sets the transparency every palette made after this uses, 0 to 100.
+pub fn set_transparency(percent: u32) {
+    TRANSPARENCY.store(percent.min(100), Ordering::Relaxed);
+}
+
+fn transparency() -> u32 {
+    TRANSPARENCY.load(Ordering::Relaxed)
+}
+
+/// The fill's opacity over the backdrop: opaque at 0, the theme's own `usual`
+/// opacity at the default, and the bare backdrop at 100.
+fn fill_alpha(usual: f32, percent: u32) -> f32 {
+    let (t, default) = (percent.min(100) as f32, USUAL_TRANSPARENCY as f32);
+    if t <= default {
+        1.0 + (usual - 1.0) * t / default
+    } else {
+        usual * (100.0 - t) / (100.0 - default)
+    }
+}
+
+fn highlight() -> Option<u32> {
+    let rgb = HIGHLIGHT.load(Ordering::Relaxed);
+    (rgb != NO_HIGHLIGHT).then_some(rgb)
+}
+
+/// The highlight for `dark`: a chosen color is lifted toward white in the dark
+/// theme, as Windows lifts its own accent, so text in it stays readable.
+fn accent_for(dark: bool) -> u32 {
+    match highlight() {
+        Some(rgb) if dark => mix(rgb, 0xFFFFFF, 0.4),
+        Some(rgb) => rgb,
+        None => system_accent(dark).unwrap_or(if dark { FALLBACK_ACCENT.1 } else { FALLBACK_ACCENT.0 }),
+    }
+}
+
+/// `a` moved toward `b` by `t`, channel by channel.
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xFF) as f32, ((b >> shift) & 0xFF) as f32);
+        ((x + (y - x) * t).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((hex >> 16) & 0xFF) as f32 / 255.0,
+        g: ((hex >> 8) & 0xFF) as f32 / 255.0,
+        b: (hex & 0xFF) as f32 / 255.0,
+        a,
+    }
+}
+
+fn luminance(color: D2D1_COLOR_F) -> f32 {
+    let linear = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+fn contrast(a: f32, b: f32) -> f32 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// A user-chosen surface color from `dock_color`: `#RRGGBB`, or `#RRGGBBAA`
+/// where `AA` sets how strongly the color covers the theme's acrylic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tint {
+    pub rgb: u32,
+    pub alpha: Option<f32>,
+}
+
+impl Tint {
+    /// How much of the theme's acrylic the color covers when `AA` is absent.
+    const DEFAULT_ALPHA: f32 = 0.75;
+    /// Below this strength the surface looks mostly like the theme's own
+    /// acrylic, so the text follows the theme instead of the color.
+    const TEXT_ALPHA: f32 = 0.4;
+
+    /// Reads `#RRGGBB` or `#RRGGBBAA`. An empty string means no tint.
+    pub fn parse(text: &str) -> Option<Self> {
+        let hex = text.trim().strip_prefix('#')?;
+        if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let value = u32::from_str_radix(hex, 16).ok()?;
+        Some(if hex.len() == 6 {
+            Self {
+                rgb: value,
+                alpha: None,
+            }
+        } else {
+            Self {
+                rgb: value >> 8,
+                alpha: Some((value & 0xFF) as f32 / 255.0),
+            }
+        })
+    }
+
+    /// Only acrylic shows the blur through the color. Mica and solid surfaces
+    /// take it at full strength, whatever `AA` says.
+    fn on(self, backdrop: crate::config::Backdrop) -> Self {
+        if backdrop == crate::config::Backdrop::Acrylic {
+            self
+        } else {
+            Self {
+                alpha: Some(1.0),
+                ..self
+            }
+        }
+    }
+
+    /// Whether light text reads better on this color, by WCAG relative luminance.
+    pub fn is_dark(self) -> bool {
+        luminance(rgba(self.rgb, 1.0)) < 0.18
+    }
+}
+
+/// How strongly composition acrylic tints its blur without a dock color.
+const ACCENT_ALPHA: f32 = 0x70 as f32 / 255.0;
+/// How opaque the surface's own fill is over the plain blur at the default
+/// transparency, for `dark` and `mica`: close to the look Windows' acrylic
+/// and mica gave. Mica is the more solid of the two.
+fn usual_fill(dark: bool, mica: bool) -> f32 {
+    match (dark, mica) {
+        (false, false) => 0.9,
+        (false, true) => 0.95,
+        (true, false) => 0.75,
+        (true, true) => 0.85,
+    }
+}
+
+/// `rgb` at opacity `alpha` laid over `below`, as one color.
+fn over(below: D2D1_COLOR_F, rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+    let top = rgba(rgb, 1.0);
+    let out = alpha + below.a * (1.0 - alpha);
+    if out <= 0.0 {
+        return rgba(rgb, 0.0);
+    }
+    let mix = |t: f32, b: f32| (t * alpha + b * below.a * (1.0 - alpha)) / out;
+    D2D1_COLOR_F {
+        r: mix(top.r, below.r),
+        g: mix(top.g, below.g),
+        b: mix(top.b, below.b),
+        a: out,
+    }
+}
+
+/// What composition draws behind a surface.
+#[derive(Clone, Copy, PartialEq)]
+enum Accent {
+    Off,
+    /// A plain blur of what is behind the surface; its fill does the rest.
+    Blur,
+}
+
+pub struct Palette {
+    pub background: D2D1_COLOR_F,
+    pub text: D2D1_COLOR_F,
+    pub subtext: D2D1_COLOR_F,
+    pub placeholder: D2D1_COLOR_F,
+    pub row_selected: D2D1_COLOR_F,
+    pub divider: D2D1_COLOR_F,
+    pub accent: D2D1_COLOR_F,
+    pub match_text: D2D1_COLOR_F,
+    pub text_selection: D2D1_COLOR_F,
+    pub tile: D2D1_COLOR_F,
+    pub scrollbar: D2D1_COLOR_F,
+    /// Monochrome glyphs and values: stronger than `subtext`, quieter than `text`.
+    pub icon: D2D1_COLOR_F,
+    /// The dot under a running app.
+    pub indicator: D2D1_COLOR_F,
+    /// A low battery and other states that want attention.
+    pub warning: D2D1_COLOR_F,
+    /// An opaque background color, for marks on the accent color.
+    pub background_solid: D2D1_COLOR_F,
+    /// The color composition acrylic lays over its blur, behind the surface.
+    pub acrylic_tint: D2D1_COLOR_F,
+}
+
+impl Palette {
+    /// Settings keeps its existing black/paper palette and cyan focus treatment.
+    pub fn settings(dark: bool) -> Self {
+        let mut p = Self::new(dark, false);
+        p.background = rgba(if dark { 0x000000 } else { 0xfaf9f6 }, 0.96);
+        p.background_solid = rgba(if dark { 0x000000 } else { 0xffffff }, 1.);
+        p.tile = rgba(if dark { 0x0e0e0e } else { 0xffffff }, 1.);
+        p.divider = rgba(if dark { 0x232323 } else { 0xe6e4de }, 1.);
+        p.text = rgba(if dark { 0xf5f5f5 } else { 0x111111 }, 1.);
+        p.subtext = rgba(if dark { 0x8f8f8f } else { 0x6b6a66 }, 1.);
+        p.accent = rgba(if dark { 0x22d3ee } else { 0x0891b2 }, 1.);
+        // The launcher's violet-grey fills and Windows accent stay out of Settings.
+        let ink = if dark { 0xFFFFFF } else { 0x000000 };
+        p.placeholder = rgba(ink, 0.42);
+        p.row_selected = rgba(ink, if dark { 0.08 } else { 0.055 });
+        p.scrollbar = rgba(ink, if dark { 0.22 } else { 0.25 });
+        p.text_selection = rgba(0x0891B2, if dark { 0.6 } else { 0.3 });
+        p.update_match_text();
+        p
+    }
+
+    /// The palette for `dark` and `translucent`, recolored by `tint`. A
+    /// translucent surface keeps the theme's own acrylic and lays the color
+    /// over it at the tint's strength: at none it looks like the theme, at
+    /// full strength it is the color alone. Text is light or dark for the
+    /// color's brightness, or the theme's while the color is too faint to set
+    /// the surface's look.
+    pub fn with_tint(dark: bool, translucent: bool, tint: Option<Tint>) -> Self {
+        Self::with_tint_on(dark, translucent, false, tint)
+    }
+
+    /// `with_tint`, over mica's more solid fill when `mica`.
+    fn with_tint_on(dark: bool, translucent: bool, mica: bool, tint: Option<Tint>) -> Self {
+        let Some(tint) = tint else {
+            return Self::new_on(dark, translucent, mica);
+        };
+        let alpha = tint.alpha.unwrap_or(Tint::DEFAULT_ALPHA);
+        let text_dark = if alpha < Tint::TEXT_ALPHA { dark } else { tint.is_dark() };
+        let theme = Self::new_on(dark, translucent, mica);
+        let mut palette = Self::new_on(text_dark, translucent, mica);
+        palette.background = over(theme.background, tint.rgb, alpha);
+        if translucent {
+            // The blur keeps the theme's tint, whichever way the text went.
+            palette.acrylic_tint = theme.acrylic_tint;
+        }
+        palette.update_match_text();
+        palette
+    }
+
+    /// A translucent fill lets the acrylic or mica backdrop show through.
+    /// Fills are one cool violet-grey at different strengths, so rows, tiles
+    /// and tracks read the same over any backdrop; the accent is Windows'.
+    pub fn new(dark: bool, translucent: bool) -> Self {
+        Self::new_on(dark, translucent, false)
+    }
+
+    /// `new`, over mica's more solid fill when `mica`.
+    fn new_on(dark: bool, translucent: bool, mica: bool) -> Self {
+        let fill = fill_alpha(usual_fill(dark, mica), transparency());
+        let accent = accent_for(dark);
+        let mut palette = if dark {
+            Self {
+                background: if translucent {
+                    rgba(0x1C1B21, fill)
+                } else {
+                    rgba(0x1F1E24, 1.0)
+                },
+                text: rgba(0xF4F3F8, 1.0),
+                subtext: rgba(0xE6E3F0, 0.6),
+                placeholder: rgba(0xE6E3F0, 0.42),
+                row_selected: rgba(0xD9D0F2, 0.12),
+                divider: rgba(0xFFFFFF, 0.08),
+                accent: rgba(accent, 1.0),
+                match_text: rgba(accent, 1.0),
+                text_selection: rgba(accent, 0.45),
+                tile: rgba(0xD9D0F2, 0.065),
+                scrollbar: rgba(0xD9D0F2, 0.2),
+                icon: rgba(0xF4F3F8, 0.82),
+                indicator: rgba(0xE6E3F0, 0.55),
+                warning: rgba(0xF59A62, 1.0),
+                background_solid: rgba(0x1F1E24, 1.0),
+                acrylic_tint: rgba(0x1C1B21, ACCENT_ALPHA),
+            }
+        } else {
+            Self {
+                background: if translucent {
+                    rgba(0xF7F7FA, fill)
+                } else {
+                    rgba(0xF7F7FA, 1.0)
+                },
+                text: rgba(0x1B1B1F, 1.0),
+                subtext: rgba(0x5F5F6B, 1.0),
+                placeholder: rgba(0x5F5F6B, 0.75),
+                // Over #F7F7FA the selected row is #E6E4EC and the scrollbar
+                // #DAD8E2; tiles are lighter than the surface, as in Windows'
+                // quick settings, so a selected tile stands apart from the rest.
+                row_selected: rgba(0x4D396E, 0.1),
+                divider: rgba(0x000000, 0.08),
+                accent: rgba(accent, 1.0),
+                match_text: rgba(accent, 1.0),
+                text_selection: rgba(accent, 0.3),
+                tile: rgba(0xFFFFFF, 0.7),
+                scrollbar: rgba(0x4D396E, 0.17),
+                icon: rgba(0x3E3E48, 1.0),
+                indicator: rgba(0x6A6A76, 1.0),
+                warning: rgba(0xA8430A, 1.0),
+                background_solid: rgba(0xFFFFFF, 1.0),
+                acrylic_tint: rgba(0xFFFFFF, ACCENT_ALPHA),
+            }
+        };
+        palette.update_match_text();
+        palette
+    }
+
+    fn update_match_text(&mut self) {
+        // Use the surface fill and its selected row as the nominal backgrounds.
+        let fill = self.background;
+        let row = self.row_selected;
+        let selected = D2D1_COLOR_F {
+            r: fill.r + (row.r - fill.r) * row.a,
+            g: fill.g + (row.g - fill.g) * row.a,
+            b: fill.b + (row.b - fill.b) * row.a,
+            a: 1.0,
+        };
+        let (fill, selected) = (luminance(fill), luminance(selected));
+        let against_rows = |ink: f32| contrast(ink, fill).min(contrast(ink, selected));
+        let accent = self.accent;
+        self.match_text = accent;
+        if against_rows(luminance(accent)) >= 4.5 {
+            return;
+        }
+        let endpoint = if against_rows(0.0) >= against_rows(1.0) {
+            0.0
+        } else {
+            1.0
+        };
+        let blend = |amount: f32| D2D1_COLOR_F {
+            r: accent.r + (endpoint - accent.r) * amount,
+            g: accent.g + (endpoint - accent.g) * amount,
+            b: accent.b + (endpoint - accent.b) * amount,
+            a: 1.0,
+        };
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..12 {
+            let amount = (low + high) / 2.0;
+            if against_rows(luminance(blend(amount))) >= 4.5 {
+                high = amount;
+            } else {
+                low = amount;
+            }
+        }
+        self.match_text = blend(high);
+    }
+}
+
+/// The Windows accent color as Settings shows it on filled controls: the
+/// darker shade in the light theme and the lighter one in the dark theme.
+/// `AccentPalette` holds eight RGBA shades, lightest first.
+fn system_accent(dark: bool) -> Option<u32> {
+    use windows::Win32::System::Registry::*;
+    use windows::core::w;
+    let mut shades = [0u8; 32];
+    let mut size = shades.len() as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+            w!("AccentPalette"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(shades.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    accent_shade(&shades[..size as usize], dark)
+}
+
+/// AccentLight2 for the dark theme, AccentDark1 for the light one.
+fn accent_shade(shades: &[u8], dark: bool) -> Option<u32> {
+    let at = if dark { 1 } else { 4 } * 4;
+    let [r, g, b] = [*shades.get(at)?, *shades.get(at + 1)?, *shades.get(at + 2)?];
+    Some(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))
+}
+
+pub fn transparency_available() -> bool {
+    use windows::Win32::System::Registry::*;
+    use windows::core::w;
+    let mut enabled = 1u32;
+    let mut size = 4u32;
+    unsafe {
+        let _ = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("EnableTransparency"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut enabled as *mut u32).cast()),
+            Some(&mut size),
+        );
+        let saver = crate::commands::power_saver::read().unwrap_or(false);
+        enabled != 0 && !saver
+    }
+}
+
+/// Nonactivating surfaces blur through the composition accent: DWM draws its
+/// own backdrop only behind an active window.
+fn composition_accent(hwnd: windows::Win32::Foundation::HWND, accent: Accent, palette: &Palette) -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::{BOOL, s, w};
+    #[repr(C)]
+    struct Policy {
+        state: u32,
+        flags: u32,
+        tint: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct Attribute {
+        attribute: u32,
+        data: *mut Policy,
+        size: usize,
+    }
+    unsafe {
+        let Ok(module) = GetModuleHandleW(w!("user32.dll")) else {
+            return false;
+        };
+        let Some(proc) = GetProcAddress(module, s!("SetWindowCompositionAttribute")) else {
+            return false;
+        };
+        let set: unsafe extern "system" fn(windows::Win32::Foundation::HWND, *mut Attribute) -> BOOL =
+            std::mem::transmute(proc);
+        let alpha = (palette.acrylic_tint.a * 255.0).round() as u32;
+        let mut accent = Policy {
+            state: match accent {
+                Accent::Off => 0,
+                // Plain blur: acrylic's own layer pulls everything behind it
+                // toward the tint's brightness, so a white window turned grey.
+                Accent::Blur => 3,
+            },
+            flags: 0,
+            tint: alpha << 24
+                | ((palette.acrylic_tint.b * 255.0) as u32) << 16
+                | ((palette.acrylic_tint.g * 255.0) as u32) << 8
+                | (palette.acrylic_tint.r * 255.0) as u32,
+            animation: 0,
+        };
+        let mut attribute = Attribute {
+            attribute: 19,
+            data: &mut accent,
+            size: size_of::<Policy>(),
+        };
+        set(hwnd, &mut attribute).as_bool()
+    }
+}
+
+/// One material policy for launcher, dock and its owned popups. Persistent
+/// acrylic uses composition blur because DWM's system material falls back
+/// to solid when the nonactivating dock is inactive.
+pub fn apply_backdrop(
+    hwnd: windows::Win32::Foundation::HWND,
+    dark: bool,
+    backdrop: crate::config::Backdrop,
+    persistent: bool,
+    tint: Option<Tint>,
+) -> Palette {
+    use crate::config::Backdrop;
+    use windows::Win32::Graphics::Dwm::*;
+    use windows::Win32::UI::Controls::MARGINS;
+    let tint = tint.map(|tint| tint.on(backdrop));
+    let translucent = backdrop != Backdrop::Solid && transparency_available();
+    let mica = backdrop == Backdrop::Mica;
+    let mut palette = Palette::with_tint_on(dark, translucent, mica, tint);
+    // DWM's caption and dark-mode flags follow the text the tint chose.
+    let caption_dark = palette.text.r > 0.5;
+    unsafe {
+        let set = |attr, value: i32| DwmSetWindowAttribute(hwnd, attr, (&value as *const i32).cast(), 4);
+        let _ = set(DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(caption_dark));
+        let _ = set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
+        let _ = set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE as i32);
+        // Persistent surfaces are rarely active, and DWM draws its acrylic and
+        // mica only behind an active window. Both use composition blur there,
+        // with the surface's fill setting how much shows through.
+        let accent = persistent && translucent;
+        let material = if !translucent || accent {
+            DWMSBT_NONE
+        } else {
+            match backdrop {
+                Backdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
+                Backdrop::Mica => DWMSBT_MAINWINDOW,
+                Backdrop::Solid => DWMSBT_NONE,
+            }
+        };
+        {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_STYLE,
+                if persistent {
+                    style & !(WS_CAPTION.0 as isize)
+                } else {
+                    style | WS_CAPTION.0 as isize
+                },
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        let system = set(DWMWA_SYSTEMBACKDROP_TYPE, material.0).is_ok();
+        let _ = DwmExtendFrameIntoClientArea(
+            hwnd,
+            &MARGINS {
+                cxLeftWidth: if persistent { 0 } else { -1 },
+                cxRightWidth: if persistent { 0 } else { -1 },
+                cyTopHeight: if persistent { 0 } else { -1 },
+                cyBottomHeight: if persistent { 0 } else { -1 },
+            },
+        );
+        if !persistent {
+            let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(hwnd, None, false);
+        }
+        let composition = composition_accent(hwnd, if accent { Accent::Blur } else { Accent::Off }, &palette);
+        if !backdrop_call_succeeded(accent, system, composition) {
+            palette = Palette::with_tint(dark, false, tint);
+        }
+    }
+    palette
+}
+
+/// Whether the call a surface's blur relies on succeeded. Persistent surfaces
+/// blur through composition and set no system backdrop, which Windows 10
+/// rejects, so a failed system call must not turn them opaque.
+fn backdrop_call_succeeded(accent: bool, system: bool, composition: bool) -> bool {
+    if accent { composition } else { system }
+}
+
+/// The shared tint and hairline, in device-independent coordinates. The
+/// surface keeps its rim's brush in `rim` from one frame to the next, instead
+/// of making it again each time.
+pub fn paint_background_with(
+    rt: &windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget,
+    brush: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+    palette: &Palette,
+    rim: &mut Rim,
+) {
+    let size = unsafe { rt.GetSize() };
+    let (width, height) = (size.width, size.height);
+    use windows::Win32::Graphics::Direct2D::Common::*;
+    use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+    unsafe {
+        // DWM owns the antialiased outer silhouette. Fill through that edge:
+        // a second rounded alpha mask exposes the theme acrylic between the
+        // independently rasterized curves, especially with an opaque tint.
+        rt.Clear(Some(&palette.background));
+        let (mut dpi, mut dpi_y) = (96.0, 96.0);
+        rt.GetDpi(&mut dpi, &mut dpi_y);
+        let pixel = 96.0 / dpi;
+        // DWMWCP_ROUND uses the native 8-DIP corner for every surface.
+        let radius = 8.0;
+        let rect = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: pixel / 2.0,
+                top: pixel / 2.0,
+                right: width - pixel / 2.0,
+                bottom: height - pixel / 2.0,
+            },
+            radiusX: (radius - pixel / 2.0).max(0.0),
+            radiusY: (radius - pixel / 2.0).max(0.0),
+        };
+        // A light rim, brightest along the top edge, as if lit from above.
+        let light_text = palette.text.r > 0.5;
+        match rim.brush(rt, light_text, height) {
+            Some(rim) => rt.DrawRoundedRectangle(&rect, rim, pixel, None),
+            None => {
+                brush.SetColor(&D2D1_COLOR_F {
+                    a: if light_text { 0.14 } else { 0.12 },
+                    ..palette.text
+                });
+                rt.DrawRoundedRectangle(&rect, brush, pixel, None);
+            }
+        }
+    }
+}
+
+/// The rim's gradient brush, kept between frames. It belongs to one render
+/// target, so a new target starts with a new `Rim`.
+#[derive(Default)]
+pub struct Rim {
+    /// The brush, and whether it was made for a surface with light text.
+    brush: Option<(bool, windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush)>,
+}
+
+impl Rim {
+    /// The brush for a surface `height` DIPs tall. Only the surface's
+    /// lightness needs a new brush; its height just moves the fade's end.
+    fn brush(
+        &mut self,
+        rt: &windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget,
+        light_text: bool,
+        height: f32,
+    ) -> Option<&windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush> {
+        if self.brush.as_ref().is_none_or(|(made_for, _)| *made_for != light_text) {
+            self.brush = rim(rt, light_text).map(|brush| (light_text, brush));
+        }
+        let (_, brush) = self.brush.as_ref()?;
+        unsafe { brush.SetEndPoint(windows_numerics::Vector2 { X: 0.0, Y: height }) };
+        Some(brush)
+    }
+}
+
+/// White, fading from the top edge to the bottom one. Lighter surfaces need
+/// more of it to show. `Rim::brush` sets where the fade ends.
+fn rim(
+    rt: &windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget,
+    light_text: bool,
+) -> Option<windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush> {
+    use windows::Win32::Graphics::Direct2D::Common::*;
+    use windows::Win32::Graphics::Direct2D::*;
+    let (top, bottom) = if light_text { (0.21, 0.07) } else { (0.58, 0.24) };
+    let white = |a| D2D1_COLOR_F {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a,
+    };
+    let stops = [
+        D2D1_GRADIENT_STOP {
+            position: 0.0,
+            color: white(top),
+        },
+        D2D1_GRADIENT_STOP {
+            position: 1.0,
+            color: white(bottom),
+        },
+    ];
+    unsafe {
+        let stops = rt
+            .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            .ok()?;
+        rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)
+            .ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_surface_falls_back_only_when_its_own_blur_fails() {
+        // Windows 10: no system backdrop, composition blur still works.
+        assert!(backdrop_call_succeeded(true, false, true));
+        assert!(!backdrop_call_succeeded(true, false, false));
+        assert!(backdrop_call_succeeded(true, true, true));
+        assert!(!backdrop_call_succeeded(true, true, false));
+        assert!(backdrop_call_succeeded(false, true, false));
+        assert!(!backdrop_call_succeeded(false, false, false));
+        // Turning the accent off succeeding doesn't make Mica work.
+        assert!(!backdrop_call_succeeded(false, false, true));
+        assert!(backdrop_call_succeeded(false, true, true));
+    }
+
+    #[test]
+    fn extreme_accents_stay_readable_as_match_text() {
+        for (dark, rgb) in [(false, 0xFFFFFF), (true, 0x000000)] {
+            let mut palette = Palette::new(dark, false);
+            palette.accent = rgba(rgb, 1.0);
+            palette.update_match_text();
+            let base = palette.background;
+            let row = palette.row_selected;
+            let selected = D2D1_COLOR_F {
+                r: base.r + (row.r - base.r) * row.a,
+                g: base.g + (row.g - base.g) * row.a,
+                b: base.b + (row.b - base.b) * row.a,
+                a: 1.0,
+            };
+            for background in [base, selected] {
+                assert!(contrast(luminance(palette.match_text), luminance(background)) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn transparency_runs_from_opaque_through_the_themes_fill_to_clear() {
+        for usual in [usual_fill(false, false), usual_fill(true, true)] {
+            assert_eq!(fill_alpha(usual, 0), 1.0);
+            assert!((fill_alpha(usual, USUAL_TRANSPARENCY) - usual).abs() < 1e-6);
+            assert_eq!(fill_alpha(usual, 100), 0.0);
+            assert!(fill_alpha(usual, 30) > fill_alpha(usual, 50));
+            assert!(fill_alpha(usual, 70) > fill_alpha(usual, 90));
+        }
+    }
+
+    #[test]
+    fn a_chosen_highlight_is_lifted_in_the_dark_theme() {
+        assert_eq!(mix(0x000000, 0xFFFFFF, 0.4), 0x666666);
+        assert_eq!(mix(0x73559C, 0x73559C, 0.4), 0x73559C);
+        set_highlight(Some(0x0F6CBD));
+        assert_eq!(accent_for(false), 0x0F6CBD);
+        assert_eq!(accent_for(true), mix(0x0F6CBD, 0xFFFFFF, 0.4));
+        set_highlight(None);
+        assert_eq!(highlight(), None);
+    }
+
+    #[test]
+    fn accent_shades_come_from_the_palette_by_theme() {
+        let mut shades = [0u8; 32];
+        shades[4..8].copy_from_slice(&[0xB9, 0xA2, 0xDA, 0]);
+        shades[16..20].copy_from_slice(&[0x73, 0x55, 0x9C, 0]);
+        assert_eq!(accent_shade(&shades, true), Some(0xB9A2DA));
+        assert_eq!(accent_shade(&shades, false), Some(0x73559C));
+        assert_eq!(accent_shade(&shades[..8], false), None);
+    }
+
+    #[test]
+    fn tints_parse_with_and_without_alpha() {
+        assert_eq!(
+            Tint::parse("#1E3A8A"),
+            Some(Tint {
+                rgb: 0x1E3A8A,
+                alpha: None
+            })
+        );
+        let tint = Tint::parse(" #ff000080 ").unwrap();
+        assert_eq!(tint.rgb, 0xFF0000);
+        assert!((tint.alpha.unwrap() - 128.0 / 255.0).abs() < 1e-6);
+        for bad in ["", "1E3A8A", "#12345", "#1234567", "#GGGGGG", "#123456789"] {
+            assert_eq!(Tint::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn tints_choose_readable_text() {
+        assert!(Tint::parse("#000000").unwrap().is_dark());
+        assert!(Tint::parse("#1E3A8A").unwrap().is_dark());
+        assert!(!Tint::parse("#FFFFFF").unwrap().is_dark());
+        assert!(!Tint::parse("#FDE047").unwrap().is_dark());
+        // Light text on a dark tint, whatever the theme says.
+        let palette = Palette::with_tint(false, true, Tint::parse("#101010"));
+        assert!(palette.text.r > 0.5);
+        // The default strength over the light theme's fill at the default transparency.
+        let fill = fill_alpha(usual_fill(false, false), DEFAULT_TRANSPARENCY);
+        assert!((palette.background.a - (Tint::DEFAULT_ALPHA + fill * (1.0 - Tint::DEFAULT_ALPHA))).abs() < 1e-6);
+        // A solid surface is always opaque.
+        assert_eq!(
+            Palette::with_tint(true, false, Tint::parse("#10101040")).background.a,
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_faint_tint_keeps_the_themes_text() {
+        // Black at 6% over the light theme's acrylic: dark text, as the theme has.
+        let faint = Tint::parse("#00000010");
+        assert!(Palette::with_tint(false, true, faint).text.r < 0.5);
+        assert!(Palette::with_tint(true, true, faint).text.r > 0.5);
+        // At full strength the color decides, even if transparency is unavailable.
+        assert!(Palette::with_tint(false, true, Tint::parse("#000000FF")).text.r > 0.5);
+        assert!(Palette::with_tint(false, false, faint).text.r < 0.5);
+    }
+
+    #[test]
+    fn only_acrylic_shows_through_a_tint() {
+        use crate::config::Backdrop;
+        let tint = Tint::parse("#1E3A8A1A").unwrap();
+        assert_eq!(tint.on(Backdrop::Acrylic), tint);
+        for backdrop in [Backdrop::Mica, Backdrop::Solid] {
+            let palette = Palette::with_tint(true, true, Some(tint.on(backdrop)));
+            assert_eq!(palette.background.a, 1.0);
+        }
+    }
+
+    #[test]
+    fn the_color_lies_over_the_themes_acrylic_at_its_strength() {
+        let close = |a: D2D1_COLOR_F, b: D2D1_COLOR_F| {
+            (a.r - b.r).abs() < 1e-5 && (a.g - b.g).abs() < 1e-5 && (a.b - b.b).abs() < 1e-5 && (a.a - b.a).abs() < 1e-5
+        };
+        for dark in [true, false] {
+            let theme = Palette::new(dark, true);
+            // No strength: the theme's own acrylic, accent and fill.
+            let none = Palette::with_tint(dark, true, Tint::parse("#1E3A8A00"));
+            assert!(close(none.background, theme.background) && close(none.acrylic_tint, theme.acrylic_tint));
+            // Full strength: the color alone.
+            let full = Palette::with_tint(dark, true, Tint::parse("#1E3A8AFF"));
+            assert!(close(full.background, rgba(0x1E3A8A, 1.0)));
+            // In between, more strength covers more of the theme.
+            let low = Palette::with_tint(dark, true, Tint::parse("#1E3A8A33")).background;
+            let high = Palette::with_tint(dark, true, Tint::parse("#1E3A8ACC")).background;
+            assert!(theme.background.a < low.a && low.a < high.a && high.a < 1.0);
+        }
+        // The accent keeps the theme's usual strength.
+        assert_eq!((Palette::new(true, true).acrylic_tint.a * 255.0).round(), 112.0);
+    }
+    #[test]
+    fn opaque_fallback_preserves_tint_strength_and_theme() {
+        // Expected RGB bytes are the visible composite over #1F1E24 or #F7F7FA.
+        for (dark, tint, rgb) in [
+            (true, "#00000010", [29., 28., 34.]),
+            (true, "#FFFFFF10", [45., 44., 50.]),
+            (true, "#00000000", [31., 30., 36.]),
+            (true, "#FFFFFFFF", [255., 255., 255.]),
+            (false, "#00000010", [232., 232., 234.]),
+            (false, "#FFFFFF10", [248., 248., 250.]),
+            (false, "#00000000", [247., 247., 250.]),
+            (false, "#FFFFFFFF", [255., 255., 255.]),
+            (true, "#FFFFFF80", [143., 143., 146.]),
+            (false, "#00000080", [123., 123., 125.]),
+        ] {
+            let actual = Palette::with_tint(dark, false, Tint::parse(tint)).background;
+            assert_eq!([actual.r, actual.g, actual.b].map(|c| (c * 255.).round()), rgb);
+            assert_eq!(actual.a, 1.);
+        }
+        for dark in [false, true] {
+            let contrast = Tint::parse(if dark { "#FFFFFF80" } else { "#00000080" });
+            assert_ne!(Palette::with_tint(dark, true, contrast).text.r > 0.5, dark);
+            assert_eq!(Palette::with_tint(dark, true, None).text.r > 0.5, dark);
+        }
+    }
+}
+
+/// The material inputs whose changes require DWM calls.
+#[derive(Clone, Copy, PartialEq)]
+pub struct MaterialKey(
+    pub bool,
+    pub crate::config::Backdrop,
+    pub Option<Tint>,
+    pub bool,
+    /// The highlight color, so a new one repaints with a new palette.
+    pub Option<u32>,
+    /// The transparency, likewise.
+    pub u32,
+);
+
+impl MaterialKey {
+    pub fn new(dark: bool, backdrop: crate::config::Backdrop, tint: Option<Tint>) -> Self {
+        Self(
+            dark,
+            backdrop,
+            tint,
+            transparency_available(),
+            highlight(),
+            transparency(),
+        )
+    }
+}
+
+/// Classify the borrowed broadcast payload before any modal-loop deferral.
+pub unsafe fn filter_broadcast(
+    msg: u32,
+    wp: windows::Win32::Foundation::WPARAM,
+    lp: windows::Win32::Foundation::LPARAM,
+) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if msg == WM_SETTINGCHANGE {
+        let immersive = if lp.0 == 0 {
+            false
+        } else {
+            unsafe {
+                windows::core::PCWSTR(lp.0 as _)
+                    .to_string()
+                    .is_ok_and(|name| name == "ImmersiveColorSet")
+            }
+        };
+        setting_message(wp.0, immersive)
+    } else if msg == WM_POWERBROADCAST && wp.0 != PBT_APMPOWERSTATUSCHANGE as usize {
+        // Only a power status change can be battery saver turning on or off.
+        None
+    } else {
+        Some(msg)
+    }
+}
+
+/// Windows' Ease of Access preference for client-area animations. Without
+/// them the dock's slides and the launcher's morph jump to their end.
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    use windows::core::BOOL;
+    let mut enabled = BOOL(0);
+    let result = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    result.map_or(true, |()| enabled.as_bool())
+}
+
+fn setting_message(action: usize, immersive: bool) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if immersive {
+        Some(WM_THEMECHANGED)
+    } else if action == SPI_SETWORKAREA.0 as usize || action == SPI_SETCLIENTAREAANIMATION.0 as usize {
+        // The work area, for the taskbar, and animation effects, for the dock.
+        Some(WM_SETTINGCHANGE)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod broadcast_tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    #[test]
+    fn only_theme_work_area_and_animation_settings_trigger_work() {
+        assert_eq!(setting_message(0, false), None);
+        assert_eq!(setting_message(SPI_SETMOUSE.0 as usize, false), None);
+        for action in [SPI_SETWORKAREA, SPI_SETCLIENTAREAANIMATION] {
+            assert_eq!(setting_message(action.0 as usize, false), Some(WM_SETTINGCHANGE));
+        }
+        assert_eq!(setting_message(0, true), Some(WM_THEMECHANGED));
+    }
+}

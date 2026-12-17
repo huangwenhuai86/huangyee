@@ -1,0 +1,1910 @@
+//! Small Direct2D renderer, separate from the launcher's renderer.
+
+use super::calendar::{Card, Countdown};
+use super::logic::Part;
+use super::status::Status;
+use super::tray::Shown;
+use super::{AppExit, Item, TrayExit, TrayMotion, logic, motion};
+use crate::indexer::IconPixels;
+use crate::theme::Palette;
+use crate::tray_host::Key;
+use crate::util::with_utf16;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, RECT};
+use windows::Win32::Graphics::Direct2D::{Common::*, *};
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
+use windows::core::{PCWSTR, Result};
+use windows_numerics::Matrix3x2;
+
+/// Vertical layout, in DIPs, shared by the app slots and the status parts.
+/// Icons sit a little above center to leave room for the running indicator.
+use super::logic::{ICON_CENTER_Y, INDICATOR_TOP, TILE_BOTTOM, TILE_RADIUS, TILE_TOP};
+const UPPER: (f32, f32) = (8.0, 29.0);
+const LOWER: (f32, f32) = (28.0, 48.0);
+
+/// How an app's windows are shown in the hover popup.
+pub enum WindowRows<'a> {
+    /// Titles in columns.
+    Titles(logic::ListGrid),
+    Previews {
+        thumbnails: &'a super::thumbnails::Thumbnails,
+        closable: bool,
+    },
+}
+
+struct Target {
+    rt: ID2D1HwndRenderTarget,
+    brush: ID2D1SolidColorBrush,
+    /// The rim's brush, kept from one frame to the next.
+    rim: crate::theme::Rim,
+    bitmaps: HashMap<String, (Arc<IconPixels>, ID2D1Bitmap)>,
+    shield_bitmap: Option<(Arc<IconPixels>, ID2D1Bitmap)>,
+    /// Notification-area icons, by their tray identity.
+    tray: HashMap<Key, (Arc<IconPixels>, ID2D1Bitmap)>,
+    size: D2D_SIZE_U,
+}
+
+struct Formats {
+    /// A fallback tile's initial.
+    letter: IDWriteTextFormat,
+    time: IDWriteTextFormat,
+    side_time: std::cell::OnceCell<IDWriteTextFormat>,
+    /// Measures the status slots, so their widths stay as they were.
+    small: IDWriteTextFormat,
+    /// The date and the status values: 11 px.
+    value: IDWriteTextFormat,
+    /// Segoe Fluent Icons, for the search button and the status glyphs.
+    search: IDWriteTextFormat,
+    chevron: IDWriteTextFormat,
+    matrix: IDWriteTextFormat,
+    status_icon: IDWriteTextFormat,
+    glyph: IDWriteTextFormat,
+    badge: IDWriteTextFormat,
+    /// Tooltips: left-aligned and wrapping.
+    tip: IDWriteTextFormat,
+    /// One line of the window list, clipped at the card's edge.
+    row: IDWriteTextFormat,
+    /// Thumbnail titles, shortened with an ellipsis when they overrun.
+    thumb_row: IDWriteTextFormat,
+    /// The clock card's month, its weekday headings and its right-hand column.
+    card_title: IDWriteTextFormat,
+    card_head: IDWriteTextFormat,
+    card_right: IDWriteTextFormat,
+}
+
+/// Taskbar-style chevron: up/down on the bottom dock, left/right on a side dock.
+/// Closed, the chevron points away from the dock's edge, where the flyout
+/// opens; open, it points back toward the edge.
+fn chevron_glyph(open: bool, edge: logic::Edge) -> &'static str {
+    use logic::Edge;
+    const UP: &str = "\u{E70E}";
+    const DOWN: &str = "\u{E70D}";
+    const LEFT: &str = "\u{E76B}";
+    const RIGHT: &str = "\u{E76C}";
+    match (edge, open) {
+        (Edge::Bottom, false) => UP,
+        (Edge::Bottom, true) => DOWN,
+        (Edge::Left, false) | (Edge::Right, true) => RIGHT,
+        (Edge::Left, true) | (Edge::Right, false) => LEFT,
+    }
+}
+
+/// The factories, fonts and text formats every dock window draws with. The
+/// dock and its popups share one set on the UI thread.
+struct Shared {
+    factory: ID2D1Factory,
+    dw: IDWriteFactory,
+    text_font: PCWSTR,
+    display_font: PCWSTR,
+    icon_font: PCWSTR,
+    /// Bumped when the interface language changes, so every renderer
+    /// refetches its formats on the next paint.
+    generation: std::cell::Cell<u32>,
+    /// By language generation and font scale: the dock's icon size sets one,
+    /// the popups use 1.
+    formats: std::cell::RefCell<HashMap<u64, std::rc::Rc<Formats>>>,
+}
+
+thread_local! {
+    static SHARED: std::mem::ManuallyDrop<std::cell::OnceCell<std::rc::Rc<Shared>>> =
+        const { std::mem::ManuallyDrop::new(std::cell::OnceCell::new()) };
+}
+
+impl Shared {
+    fn get() -> Result<std::rc::Rc<Shared>> {
+        // Never dropped: the set lives as long as Wisp, and releasing it
+        // while the process exits crashed in Direct2D's teardown.
+        SHARED.with(|cell| {
+            if let Some(shared) = cell.get() {
+                return Ok(shared.clone());
+            }
+            let shared = unsafe {
+                let factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+                let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+                let fonts = crate::render::Fonts::installed(&dw);
+                std::rc::Rc::new(Shared {
+                    factory,
+                    dw,
+                    text_font: fonts.text,
+                    display_font: fonts.display,
+                    icon_font: fonts.icons,
+                    generation: std::cell::Cell::new(0),
+                    formats: Default::default(),
+                })
+            };
+            Ok(cell.get_or_init(|| shared).clone())
+        })
+    }
+
+    /// The cache key for a renderer's formats: the language generation and
+    /// the font scale together.
+    fn formats_key(&self, scale: f32) -> u64 {
+        ((self.generation.get() as u64) << 32) | scale.to_bits() as u64
+    }
+
+    fn formats(&self, key: u64) -> Result<std::rc::Rc<Formats>> {
+        if let Some(formats) = self.formats.borrow().get(&key) {
+            return Ok(formats.clone());
+        }
+        let scale = f32::from_bits(key as u32);
+        let formats = std::rc::Rc::new(create_formats(
+            &self.dw,
+            self.text_font,
+            self.display_font,
+            self.icon_font,
+            scale,
+        )?);
+        self.formats.borrow_mut().insert(key, formats.clone());
+        Ok(formats)
+    }
+
+    /// Drops every cached format set and bumps the generation, so each
+    /// renderer rebuilds with the current interface language on its next
+    /// paint.
+    fn clear_formats(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        self.formats.borrow_mut().clear();
+    }
+}
+
+/// Rebuilds the dock's text formats with the current interface language on
+/// the next paint. Called when the language setting changes.
+pub fn clear_shared_formats() {
+    SHARED.with(|cell| {
+        if let Some(shared) = cell.get() {
+            shared.clear_formats();
+        }
+    });
+}
+
+pub struct Renderer {
+    shared: std::rc::Rc<Shared>,
+    formats: std::rc::Rc<Formats>,
+    format_key: u64,
+    target: Option<Target>,
+    shared_target: Option<Target>,
+    percent_width: Option<f32>,
+}
+
+pub struct Frame<'a> {
+    pub(super) now: Instant,
+    pub layout: logic::RowLayout,
+    pub edge: logic::Edge,
+    pub dpi: u32,
+    pub palette: &'a Palette,
+    pub items: &'a [Item],
+    pub(super) app_motion: &'a HashMap<Option<String>, motion::Motion>,
+    pub(super) app_exits: &'a [AppExit],
+    pub icons: &'a HashMap<String, Arc<IconPixels>>,
+    pub shield: &'a Option<Arc<IconPixels>>,
+    pub attention: &'a logic::AttentionTracker,
+    pub animations_enabled: bool,
+    pub hover_levels: &'a [f32],
+    pub app_icon_size: f32,
+    pub layout_scale: f32,
+    pub capacity: usize,
+    pub scroll: usize,
+    pub status: &'a Status,
+    pub radios: &'a super::status::Radios,
+    pub hover_part: Option<Part>,
+    pub hover_part_level: f32,
+    /// Every shown notification icon, and which of them sit in the dock.
+    pub tray: &'a [Shown],
+    pub(super) tray_motion: &'a HashMap<Key, TrayMotion>,
+    pub(super) tray_exits: &'a [TrayExit],
+    pub inline: &'a [usize],
+    pub flyout_open: bool,
+    /// A running focus timer, which the clock shows in place of the time.
+    pub focus: Option<Focus>,
+}
+
+/// The focus timer as the clock shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Focus {
+    /// The time left, drawn as "24:12".
+    pub left: Countdown,
+    /// How much of the timer is left, 1 to 0.
+    pub fraction: f32,
+    /// The timer just ended: the clock lights up for a moment.
+    pub done: bool,
+}
+
+/// The notification-area flyout's grid.
+pub struct FlyoutFrame<'a> {
+    pub dpi: u32,
+    pub palette: &'a Palette,
+    pub tray: &'a [Shown],
+    /// Indices into `tray` of the icons missing from the dock row.
+    pub hidden: &'a [usize],
+    pub(super) tray_motion: &'a HashMap<Key, TrayMotion>,
+    pub(super) tray_exits: &'a [TrayExit],
+    pub hover: Option<usize>,
+    pub(super) geometry: motion::FlyoutGeometry,
+    pub(super) now: Instant,
+}
+
+fn centered_format(
+    dw: &IDWriteFactory,
+    family: PCWSTR,
+    weight: DWRITE_FONT_WEIGHT,
+    size: f32,
+) -> Result<IDWriteTextFormat> {
+    unsafe {
+        let format = dw.CreateTextFormat(
+            family,
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            crate::i18n::dwrite_locale(),
+        )?;
+        format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        Ok(format)
+    }
+}
+
+fn create_formats(dw: &IDWriteFactory, text: PCWSTR, display: PCWSTR, icons: PCWSTR, scale: f32) -> Result<Formats> {
+    unsafe {
+        let format = |family, weight, size| centered_format(dw, family, weight, size * scale);
+        let tip = dw.CreateTextFormat(
+            text,
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.0,
+            crate::i18n::dwrite_locale(),
+        )?;
+        tip.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        tip.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+        tip.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+        let row = dw.CreateTextFormat(
+            text,
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            11.5,
+            crate::i18n::dwrite_locale(),
+        )?;
+        row.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        row.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        // One line per window: a long title ends in an ellipsis instead of
+        // wrapping onto a second line the row has no room for.
+        row.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let ellipsis = dw.CreateEllipsisTrimmingSign(&row)?;
+        row.SetTrimming(
+            &DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            },
+            &ellipsis,
+        )?;
+        let thumb_row = dw.CreateTextFormat(
+            text,
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            11.5 * scale,
+            crate::i18n::dwrite_locale(),
+        )?;
+        thumb_row.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        thumb_row.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        thumb_row.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            delimiter: 0,
+            delimiterCount: 0,
+        };
+        let ellipsis = dw.CreateEllipsisTrimmingSign(&thumb_row)?;
+        thumb_row.SetTrimming(&trimming, &ellipsis)?;
+        let line = |weight, size: f32, alignment| -> Result<IDWriteTextFormat> {
+            let format = dw.CreateTextFormat(
+                text,
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                crate::i18n::dwrite_locale(),
+            )?;
+            format.SetTextAlignment(alignment)?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            Ok(format)
+        };
+        Ok(Formats {
+            card_title: line(DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.5, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+            card_head: line(DWRITE_FONT_WEIGHT_NORMAL, 10.0, DWRITE_TEXT_ALIGNMENT_CENTER)?,
+            card_right: line(DWRITE_FONT_WEIGHT_NORMAL, 11.5, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
+            letter: format(display, DWRITE_FONT_WEIGHT_SEMI_BOLD, 15.0)?,
+            time: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0)?,
+            side_time: Default::default(),
+            small: format(text, DWRITE_FONT_WEIGHT_NORMAL, 12.5)?,
+            value: format(text, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
+            search: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 21.0)?,
+            chevron: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 12.0)?,
+            glyph: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 17.0)?,
+            status_icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 21.0)?,
+            matrix: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 14.0)?,
+            badge: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 8.0)?,
+            tip,
+            row,
+            thumb_row,
+        })
+    }
+}
+
+impl Frame<'_> {
+    fn count(&self) -> usize {
+        self.items.len().saturating_sub(self.scroll).min(self.capacity)
+    }
+
+    /// Down a side, draws a compact part (the chevron or a tray icon) that
+    /// runs `run` DIPs from `along`: its bottom-dock tile centre lands on the
+    /// part's centre, `left` lands on `cross`.
+    fn compact(&self, base: Matrix3x2, left: f32, along: f32, run: f32, cross: f32) -> Matrix3x2 {
+        let middle = (TILE_TOP + TILE_BOTTOM) / 2.0 * self.layout_scale;
+        base * Matrix3x2::translation(self.snap(cross - left), self.snap(along + run / 2.0 - middle))
+    }
+
+    /// Places the drawing in its band down a side.
+    fn band(&self, base: Matrix3x2, along: f32, cross: f32) -> Matrix3x2 {
+        base * Matrix3x2::translation(self.snap(cross - along), self.snap(along))
+    }
+
+    /// Rounds a DIP coordinate to the nearest physical pixel, for crisp edges.
+    fn snap(&self, dip: f32) -> f32 {
+        let scale = self.dpi as f32 / 96.0;
+        (dip * scale).round() / scale
+    }
+
+    fn snap_rect(&self, left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+        rect(self.snap(left), self.snap(top), self.snap(right), self.snap(bottom))
+    }
+
+    /// One physical pixel, in DIPs.
+    fn hairline(&self) -> f32 {
+        96.0 / self.dpi as f32
+    }
+}
+
+impl Renderer {
+    pub fn new() -> Result<Self> {
+        {
+            let shared = Shared::get()?;
+            let format_key = shared.formats_key(1.0);
+            let formats = shared.formats(format_key)?;
+            Ok(Self {
+                shared,
+                formats,
+                format_key,
+                target: None,
+                shared_target: None,
+                percent_width: None,
+            })
+        }
+    }
+
+    /// Measure once per font scale; values and radio names never affect geometry.
+    pub fn percent_width(&mut self, scale: f32) -> Result<f32> {
+        self.update_formats(scale)?;
+        if let Some(width) = self.percent_width {
+            return Ok(width);
+        }
+        let wide: Vec<u16> = "100%".encode_utf16().collect();
+        let width = unsafe {
+            let layout = self
+                .shared
+                .dw
+                .CreateTextLayout(&wide, &self.formats.small, 10000.0, 1000.0)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            (metrics.widthIncludingTrailingWhitespace / scale).ceil()
+        };
+        self.percent_width = Some(width);
+        Ok(width)
+    }
+
+    pub fn draw(&mut self, hwnd: HWND, frame: &Frame) -> Result<()> {
+        self.update_formats(frame.layout_scale)?;
+        self.ensure_side_time(frame)?;
+        self.paint(hwnd, frame.dpi, frame.palette, |target, formats| {
+            background(target, frame.palette);
+            unsafe { draw(target, formats, frame) }.and_then(|()| draw_status(target, formats, frame))
+        })
+    }
+
+    pub fn draw_on(&mut self, rt: &ID2D1HwndRenderTarget, frame: &Frame) -> Result<()> {
+        self.update_formats(frame.layout_scale)?;
+        if self.shared_target.as_ref().is_none_or(|t| t.rt != *rt) {
+            self.shared_target = Some(Target {
+                rt: rt.clone(),
+                brush: unsafe { rt.CreateSolidColorBrush(&frame.palette.text, None)? },
+                rim: crate::theme::Rim::default(),
+                bitmaps: HashMap::new(),
+                shield_bitmap: None,
+                tray: HashMap::new(),
+                size: D2D_SIZE_U::default(),
+            });
+        }
+        self.ensure_side_time(frame)?;
+        let target = self.shared_target.as_mut().unwrap();
+        unsafe { draw(target, &self.formats, frame) }.and_then(|()| draw_status(target, &self.formats, frame))
+    }
+
+    fn ensure_side_time(&self, frame: &Frame) -> Result<()> {
+        if frame.edge.vertical() && self.formats.side_time.get().is_none() {
+            let format = centered_format(
+                &self.shared.dw,
+                self.shared.text_font,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                12.0 * frame.layout_scale,
+            )?;
+            let _ = self.formats.side_time.set(format);
+        }
+        Ok(())
+    }
+
+    fn update_formats(&mut self, scale: f32) -> Result<()> {
+        let key = self.shared.formats_key(scale);
+        if self.format_key != key {
+            self.formats = self.shared.formats(key)?;
+            self.format_key = key;
+            self.percent_width = None;
+        }
+        Ok(())
+    }
+
+    pub fn draw_flyout(&mut self, hwnd: HWND, frame: &FlyoutFrame) -> Result<()> {
+        self.paint(hwnd, frame.dpi, frame.palette, |target, _| draw_flyout(target, frame))
+    }
+
+    pub fn draw_tip(&mut self, hwnd: HWND, dpi: u32, palette: &Palette, tip: &str) -> Result<()> {
+        self.paint(hwnd, dpi, palette, |target, formats| {
+            background(target, palette);
+            let size = unsafe { target.rt.GetSize() };
+            unsafe { target.brush.SetColor(&palette.text) };
+            text(
+                &target.rt,
+                &target.brush,
+                &formats.tip,
+                tip,
+                rect(TIP_PAD.0, TIP_PAD.1, size.width - TIP_PAD.0, size.height),
+            );
+            Ok(())
+        })
+    }
+
+    /// A tooltip's window size in DIPs, wrapping past `max` DIPs of text.
+    pub fn measure_tip(&self, tip: &str, max: f32) -> Result<(f32, f32)> {
+        let wide: Vec<u16> = tip.encode_utf16().collect();
+        unsafe {
+            let layout = self.shared.dw.CreateTextLayout(&wide, &self.formats.tip, max, 1000.0)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok((
+                metrics.widthIncludingTrailingWhitespace.ceil() + 2.0 * TIP_PAD.0,
+                metrics.height.ceil() + 2.0 * TIP_PAD.1,
+            ))
+        }
+    }
+
+    /// The clock card's window size in DIPs.
+    pub fn measure_card(card: &Card) -> (f32, f32) {
+        let rows = card.days.len().div_ceil(7) as f32;
+        let mut height = CARD_PAD + CARD_TITLE + CARD_GAP + CARD_HEAD + rows * CARD_CELL.1;
+        let lines = card.zones.len() + usize::from(card.timer.is_some());
+        if lines > 0 {
+            height += 2.0 * CARD_RULE_GAP - 2.0 + lines as f32 * CARD_LINE;
+        }
+        (7.0 * CARD_CELL.0 + 2.0 * CARD_PAD, height + CARD_PAD - 2.0)
+    }
+
+    pub fn draw_card(&mut self, hwnd: HWND, dpi: u32, palette: &Palette, card: &Card) -> Result<()> {
+        self.paint(hwnd, dpi, palette, |target, formats| {
+            background(target, palette);
+            let size = unsafe { target.rt.GetSize() };
+            let (rt, brush) = (&target.rt, &target.brush);
+            let (left, right) = (CARD_PAD, size.width - CARD_PAD);
+            let mut y = CARD_PAD;
+            unsafe {
+                brush.SetColor(&palette.text);
+                text(
+                    rt,
+                    brush,
+                    &formats.card_title,
+                    &card.title,
+                    rect(left, y, right, y + CARD_TITLE),
+                );
+                brush.SetColor(&palette.subtext);
+                text(
+                    rt,
+                    brush,
+                    &formats.card_right,
+                    &card.week,
+                    rect(left, y, right, y + CARD_TITLE),
+                );
+                y += CARD_TITLE + CARD_GAP;
+                for (column, name) in card.weekdays.iter().enumerate() {
+                    let x = left + column as f32 * CARD_CELL.0;
+                    text(
+                        rt,
+                        brush,
+                        &formats.card_head,
+                        name,
+                        rect(x, y, x + CARD_CELL.0, y + CARD_HEAD),
+                    );
+                }
+                y += CARD_HEAD;
+                for (index, day) in card.days.iter().enumerate() {
+                    let x = left + (index % 7) as f32 * CARD_CELL.0;
+                    let top = y + (index / 7) as f32 * CARD_CELL.1;
+                    let cell = rect(x, top, x + CARD_CELL.0, top + CARD_CELL.1);
+                    let color = if day.today {
+                        brush.SetColor(&palette.accent);
+                        rt.FillRoundedRectangle(
+                            &rounded(
+                                rect(cell.left + 2.0, cell.top + 2.0, cell.right - 2.0, cell.bottom - 2.0),
+                                6.0,
+                            ),
+                            brush,
+                        );
+                        palette.background_solid
+                    } else if day.current {
+                        palette.text
+                    } else {
+                        D2D1_COLOR_F { a: 0.3, ..palette.text }
+                    };
+                    brush.SetColor(&color);
+                    text(rt, brush, &formats.value, &day.day.to_string(), cell);
+                }
+                y += card.days.len().div_ceil(7) as f32 * CARD_CELL.1;
+                let lines: Vec<(&str, String)> = card
+                    .zones
+                    .iter()
+                    .map(|(city, time, offset)| (city.as_str(), format!("{time}  {offset}")))
+                    .chain(card.timer.iter().map(|(name, end)| (name.as_str(), end.to_string())))
+                    .collect();
+                if !lines.is_empty() {
+                    y += CARD_RULE_GAP;
+                    brush.SetColor(&palette.divider);
+                    rt.FillRectangle(&rect(left, y, right, y + 96.0 / dpi as f32), brush);
+                    y += CARD_RULE_GAP - 2.0;
+                    for (name, value) in lines {
+                        let line = rect(left, y, right, y + CARD_LINE);
+                        brush.SetColor(&palette.subtext);
+                        text(rt, brush, &formats.row, name, line);
+                        brush.SetColor(&palette.text);
+                        text(rt, brush, &formats.card_right, &value, line);
+                        y += CARD_LINE;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Paints the tile chrome beneath the popup's DWM thumbnails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_windows(
+        &mut self,
+        hwnd: HWND,
+        dpi: u32,
+        palette: &Palette,
+        rows: &[String],
+        hover: Option<usize>,
+        close_hover: Option<usize>,
+        style: WindowRows<'_>,
+        targets: &[isize],
+        icon: Option<&Arc<IconPixels>>,
+        attention: &logic::AttentionTracker,
+    ) -> Result<()> {
+        self.paint(hwnd, dpi, palette, |target, formats| {
+            background(target, palette);
+            let size = unsafe { target.rt.GetSize() };
+            let (previews, list, closable) = match style {
+                WindowRows::Previews { thumbnails, closable } => {
+                    (Some(thumbnails), logic::ListGrid::default(), closable)
+                }
+                WindowRows::Titles(list) => (None, list, false),
+            };
+            // Columns share the width; one column fills it, as before.
+            let column = (size.width - 2.0 * logic::LIST_PAD.0) / list.columns.max(1) as f32;
+            let foreground = unsafe { GetForegroundWindow() }.0 as isize;
+            let has_attention = !attention.is_empty();
+            let root_foreground = if has_attention {
+                crate::commands::open_windows::root_owner(foreground)
+            } else {
+                0
+            };
+            for (index, row) in rows.iter().enumerate() {
+                let (mut line, highlight) = if let Some(p) = previews {
+                    let [left, top, right, bottom] = logic::thumbnail_rect(&p.grid, index, dpi as f32 / 96.0);
+                    let trailing = if closable {
+                        logic::THUMB_TITLE_H
+                    } else {
+                        logic::THUMB_INSET
+                    };
+                    (
+                        rect(
+                            left + logic::THUMB_TEXT_OFFSET,
+                            top,
+                            right - trailing,
+                            top + logic::THUMB_TITLE_H,
+                        ),
+                        rect(left, top, right, bottom),
+                    )
+                } else {
+                    let (col, row) = list.cell(index);
+                    let top = logic::LIST_PAD.1 + row as f32 * logic::LIST_ROW;
+                    let left = logic::LIST_PAD.0 + col as f32 * column;
+                    let line = rect(left, top, left + column, top + logic::LIST_ROW);
+                    (line, line)
+                };
+                let row_hwnd = targets.get(index).copied();
+                let is_active = row_hwnd == Some(foreground) && foreground != 0;
+                let needs_attention = has_attention
+                    && !is_active
+                    && row_hwnd.is_some_and(|h| h != root_foreground && attention.contains(h));
+                let radius = if previews.is_some() {
+                    TILE_RADIUS
+                } else {
+                    logic::LIST_RADIUS
+                };
+                if needs_attention {
+                    let fill = attention_tile_color(palette, 0.0, 1.0);
+                    unsafe {
+                        target.brush.SetColor(&fill);
+                        target
+                            .rt
+                            .FillRoundedRectangle(&rounded(highlight, radius), &target.brush);
+                    }
+                }
+                if hover == Some(index) || (previews.is_some() && is_active) {
+                    let mut color = palette.row_selected;
+                    if hover != Some(index) {
+                        color.a *= logic::THUMB_ACTIVE_ALPHA;
+                    }
+                    unsafe {
+                        target.brush.SetColor(&color);
+                        target
+                            .rt
+                            .FillRoundedRectangle(&rounded(highlight, radius), &target.brush);
+                    }
+                }
+                if let Some(p) = previews {
+                    if index < targets.len() {
+                        if let Some(pixels) = icon {
+                            let bitmap = app_bitmap(target, "window-list-icon", pixels)?;
+                            let scale = dpi as f32 / 96.0;
+                            let left = highlight.left + logic::THUMB_INSET;
+                            let top = highlight.top + (logic::THUMB_TITLE_H - logic::THUMB_ICON) / 2.0;
+                            unsafe {
+                                target.rt.DrawBitmap(
+                                    &bitmap,
+                                    Some(&rect(left, top, left + logic::THUMB_ICON, top + logic::THUMB_ICON)),
+                                    1.0,
+                                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                    None,
+                                );
+                            }
+                            if p.fallback(index) {
+                                // Never enlarge a small source bitmap, including at fractional DPI.
+                                let icon_size = (logic::THUMB_FALLBACK_ICON * scale)
+                                    .round()
+                                    .min(pixels.width.min(pixels.height) as f32)
+                                    / scale;
+                                let [left, top, right, bottom] = logic::thumbnail_preview_rect(&p.grid, index, scale);
+                                let x = (((left + right - icon_size) / 2.0) * scale).round() / scale;
+                                let y = (((top + bottom - icon_size) / 2.0) * scale).round() / scale;
+                                unsafe {
+                                    target.rt.DrawBitmap(
+                                        &bitmap,
+                                        Some(&rect(x, y, x + icon_size, y + icon_size)),
+                                        1.0,
+                                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                        if closable && hover == Some(index) {
+                            let [left, top, right, bottom] =
+                                logic::thumbnail_close_rect(&p.grid, index, dpi as f32 / 96.0);
+                            if close_hover == Some(index) {
+                                let inset = logic::THUMB_CLOSE_INSET;
+                                unsafe {
+                                    target.brush.SetColor(&palette.row_selected);
+                                    target.rt.FillRoundedRectangle(
+                                        &rounded(
+                                            rect(left + inset, top + inset, right - inset, bottom - inset),
+                                            TILE_RADIUS,
+                                        ),
+                                        &target.brush,
+                                    );
+                                }
+                            }
+                            unsafe {
+                                target.brush.SetColor(&palette.text);
+                            }
+                            let x = (left + right) / 2.0;
+                            let y = (top + bottom) / 2.0;
+                            let half = logic::THUMB_CLOSE_GLYPH;
+                            unsafe {
+                                target.rt.DrawLine(
+                                    windows_numerics::Vector2 {
+                                        X: x - half,
+                                        Y: y - half,
+                                    },
+                                    windows_numerics::Vector2 {
+                                        X: x + half,
+                                        Y: y + half,
+                                    },
+                                    &target.brush,
+                                    1.0,
+                                    None,
+                                );
+                                target.rt.DrawLine(
+                                    windows_numerics::Vector2 {
+                                        X: x + half,
+                                        Y: y - half,
+                                    },
+                                    windows_numerics::Vector2 {
+                                        X: x - half,
+                                        Y: y + half,
+                                    },
+                                    &target.brush,
+                                    1.0,
+                                    None,
+                                );
+                            }
+                        }
+                    } else {
+                        // "+N more" lines up with the titles beside it.
+                        line.left = highlight.left + logic::THUMB_MORE_TEXT_INSET;
+                        line.right = highlight.right - logic::THUMB_INSET;
+                    }
+                }
+                unsafe {
+                    let color = if previews.is_some() && hover != Some(index) && !is_active && !needs_attention {
+                        D2D1_COLOR_F {
+                            a: palette.text.a * logic::THUMB_MUTED_ALPHA,
+                            ..palette.text
+                        }
+                    } else {
+                        palette.text
+                    };
+                    target.brush.SetColor(&color);
+                }
+                // Previews place titles with their own offsets; only the text list pads.
+                let text = if previews.is_some() {
+                    line
+                } else {
+                    rect(
+                        line.left + logic::LIST_TEXT_PAD,
+                        line.top,
+                        line.right - logic::LIST_TEXT_PAD,
+                        line.bottom,
+                    )
+                };
+                with_utf16(row, |wide| unsafe {
+                    target.rt.DrawText(
+                        wide,
+                        if previews.is_some() {
+                            &formats.thumb_row
+                        } else {
+                            &formats.row
+                        },
+                        &text,
+                        &target.brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                });
+            }
+            Ok(())
+        })
+    }
+
+    /// The window list's size in DIPs as one column: its width fits the
+    /// widest title.
+    pub fn measure_windows(&self, rows: &[String]) -> Result<(f32, f32)> {
+        let mut width = 0.0f32;
+        for row in rows {
+            let wide: Vec<u16> = row.encode_utf16().collect();
+            unsafe {
+                let layout = self
+                    .shared
+                    .dw
+                    .CreateTextLayout(&wide, &self.formats.row, logic::LIST_TEXT_MAX, 1000.0)?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                width = width.max(metrics.widthIncludingTrailingWhitespace);
+            }
+        }
+        Ok((
+            width.ceil().min(logic::LIST_TEXT_MAX) + 2.0 * (logic::LIST_PAD.0 + logic::LIST_TEXT_PAD),
+            rows.len() as f32 * logic::LIST_ROW + 2.0 * logic::LIST_PAD.1,
+        ))
+    }
+
+    /// Draws the desktop pill: a dot per desktop, the current one long, then its name.
+    pub fn draw_desktops(
+        &mut self,
+        hwnd: HWND,
+        dpi: u32,
+        palette: &Palette,
+        (current, count): (usize, usize),
+        name: &str,
+    ) -> Result<()> {
+        self.paint(hwnd, dpi, palette, |target, formats| {
+            background(target, palette);
+            let size = unsafe { target.rt.GetSize() };
+            let middle = size.height / 2.0;
+            let mut x = DESKTOP_PAD;
+            for index in 0..count {
+                let (width, color) = if index == current {
+                    (DESKTOP_DOT_CURRENT, palette.text)
+                } else {
+                    (
+                        DESKTOP_DOT,
+                        D2D1_COLOR_F {
+                            a: 0.35,
+                            ..palette.text
+                        },
+                    )
+                };
+                unsafe {
+                    target.brush.SetColor(&color);
+                    target.rt.FillRoundedRectangle(
+                        &rounded(
+                            rect(x, middle - DESKTOP_DOT / 2.0, x + width, middle + DESKTOP_DOT / 2.0),
+                            DESKTOP_DOT / 2.0,
+                        ),
+                        &target.brush,
+                    );
+                }
+                x += width + DESKTOP_GAP;
+            }
+            unsafe { target.brush.SetColor(&palette.text) };
+            let left = x - DESKTOP_GAP + DESKTOP_LABEL_GAP;
+            text(
+                &target.rt,
+                &target.brush,
+                &formats.tip,
+                name,
+                rect(left, TIP_PAD.1, size.width, size.height),
+            );
+            Ok(())
+        })
+    }
+
+    /// The desktop pill's window size in DIPs.
+    pub fn measure_desktops(&self, count: usize, name: &str) -> Result<(f32, f32)> {
+        let (label, height) = self.measure_tip(name, 1000.0)?;
+        let dots = count as f32 * (DESKTOP_DOT + DESKTOP_GAP) - DESKTOP_GAP + DESKTOP_DOT_CURRENT - DESKTOP_DOT;
+        let label = label - 2.0 * TIP_PAD.0;
+        Ok((2.0 * DESKTOP_PAD + dots + DESKTOP_LABEL_GAP + label, height))
+    }
+
+    /// Sizes the target to the window, then draws with `f` between BeginDraw and EndDraw.
+    fn paint(
+        &mut self,
+        hwnd: HWND,
+        dpi: u32,
+        palette: &Palette,
+        f: impl FnOnce(&mut Target, &Formats) -> Result<()>,
+    ) -> Result<()> {
+        unsafe {
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client)?;
+            let size = D2D_SIZE_U {
+                width: client.right.max(1) as u32,
+                height: client.bottom.max(1) as u32,
+            };
+            if self.target.is_none() {
+                let rt = self.shared.factory.CreateHwndRenderTarget(
+                    &D2D1_RENDER_TARGET_PROPERTIES {
+                        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        ..Default::default()
+                    },
+                    &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                        hwnd,
+                        pixelSize: size,
+                        presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
+                    },
+                )?;
+                rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                self.target = Some(Target {
+                    brush: rt.CreateSolidColorBrush(&palette.text, None)?,
+                    rt,
+                    rim: crate::theme::Rim::default(),
+                    bitmaps: HashMap::new(),
+                    shield_bitmap: None,
+                    tray: HashMap::new(),
+                    size,
+                });
+            }
+            let target = self.target.as_mut().unwrap();
+            if target.size.width != size.width || target.size.height != size.height {
+                target.rt.Resize(&size)?;
+                target.size = size;
+            }
+            target.rt.SetDpi(dpi as f32, dpi as f32);
+            target.rt.BeginDraw();
+            let drawn = f(target, &self.formats);
+            let ended = target.rt.EndDraw(None, None);
+            let result = drawn.and(ended);
+            if result.as_ref().is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET) {
+                self.target = None;
+                return Ok(());
+            }
+            result
+        }
+    }
+}
+
+/// A tooltip's text inset, in DIPs.
+pub(super) const TIP_PAD: (f32, f32) = (8.0, 5.0);
+/// The clock card: its padding, title row, gap, weekday row, day cells
+/// (width, height), the space either side of its rule, and a zone's line.
+const CARD_PAD: f32 = 12.0;
+const CARD_TITLE: f32 = 20.0;
+const CARD_GAP: f32 = 4.0;
+const CARD_HEAD: f32 = 18.0;
+const CARD_CELL: (f32, f32) = (28.0, 24.0);
+const CARD_RULE_GAP: f32 = 8.0;
+const CARD_LINE: f32 = 20.0;
+/// The desktop pill's dots and spacing, in DIPs.
+const DESKTOP_PAD: f32 = 10.0;
+const DESKTOP_DOT: f32 = 6.0;
+const DESKTOP_DOT_CURRENT: f32 = 16.0;
+const DESKTOP_GAP: f32 = 5.0;
+const DESKTOP_LABEL_GAP: f32 = 9.0;
+
+/// Reuses an app bitmap until its pixel allocation or render target changes.
+fn app_bitmap(target: &mut Target, key: &str, pixels: &Arc<IconPixels>) -> Result<ID2D1Bitmap> {
+    Ok(cached_app_bitmap(&target.rt, &mut target.bitmaps, key, pixels)?.clone())
+}
+
+fn cached_app_bitmap<'a>(
+    rt: &ID2D1HwndRenderTarget,
+    bitmaps: &'a mut HashMap<String, (Arc<IconPixels>, ID2D1Bitmap)>,
+    key: &str,
+    pixels: &Arc<IconPixels>,
+) -> Result<&'a ID2D1Bitmap> {
+    if bitmaps.get(key).is_none_or(|(old, _)| !Arc::ptr_eq(old, pixels)) {
+        bitmaps.insert(key.to_owned(), (pixels.clone(), create_app_bitmap(rt, pixels)?));
+    }
+    Ok(&bitmaps[key].1)
+}
+
+fn create_app_bitmap(rt: &ID2D1HwndRenderTarget, pixels: &IconPixels) -> Result<ID2D1Bitmap> {
+    unsafe {
+        rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: pixels.width,
+                height: pixels.height,
+            },
+            Some(pixels.bgra.as_ptr().cast()),
+            pixels.width * 4,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            },
+        )
+    }
+}
+
+fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+fn rounded(rect: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+/// The rounded highlight behind a hovered or active slot or part.
+fn tile(target: &Target, frame: &Frame, left: f32, right: f32, color: &D2D1_COLOR_F) {
+    tile_span(
+        target,
+        frame,
+        (left, TILE_TOP * frame.layout_scale),
+        (right, TILE_BOTTOM * frame.layout_scale),
+        color,
+    );
+}
+
+fn tile_span(
+    target: &Target,
+    frame: &Frame,
+    (left, top): (f32, f32),
+    (right, bottom): (f32, f32),
+    color: &D2D1_COLOR_F,
+) {
+    unsafe {
+        target.brush.SetColor(color);
+        target.rt.FillRoundedRectangle(
+            &rounded(
+                frame.snap_rect(left, top, right, bottom),
+                TILE_RADIUS * frame.layout_scale,
+            ),
+            &target.brush,
+        );
+    }
+}
+
+/// DWM rounds the corners and draws the backdrop; this only tints it.
+fn background(target: &mut Target, palette: &Palette) {
+    crate::theme::paint_background_with(&target.rt, &target.brush, palette, &mut target.rim);
+}
+
+/// Draws a notification icon centered on (`x`, `y`). Its pixels are made
+/// for this DPI, so they map one to one onto the screen.
+fn tray_icon(target: &mut Target, dpi: u32, shown: &Shown, x: f32, y: f32, opacity: f32, zoom: f32) -> Result<()> {
+    let Some(pixels) = &shown.pixels else { return Ok(()) };
+    let key = shown.icon.key();
+    let scale = dpi as f32 / 96.0;
+    let stale = target.tray.get(&key).is_none_or(|(old, _)| !Arc::ptr_eq(old, pixels));
+    unsafe {
+        if stale {
+            let bitmap = create_app_bitmap(&target.rt, pixels)?;
+            target.tray.insert(key, (pixels.clone(), bitmap));
+        }
+        let (width, height) = (
+            pixels.width as f32 / scale * motion::zoom(opacity) * zoom,
+            pixels.height as f32 / scale * motion::zoom(opacity) * zoom,
+        );
+        let left = ((x - width / 2.0) * scale).round() / scale;
+        let top = ((y - height / 2.0) * scale).round() / scale;
+        target.rt.DrawBitmap(
+            &target.tray[&key].1,
+            Some(&rect(left, top, left + width, top + height)),
+            opacity,
+            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            None,
+        );
+    }
+    Ok(())
+}
+
+fn draw_app_bitmap(
+    target: &mut Target,
+    key: Option<&str>,
+    pixels: &Arc<IconPixels>,
+    area: D2D_RECT_F,
+    opacity: f32,
+) -> Result<()> {
+    let bitmap = if let Some(key) = key {
+        cached_app_bitmap(&target.rt, &mut target.bitmaps, key, pixels)?
+    } else {
+        if target
+            .shield_bitmap
+            .as_ref()
+            .is_none_or(|(old, _)| !Arc::ptr_eq(old, pixels))
+        {
+            target.shield_bitmap = Some((pixels.clone(), create_app_bitmap(&target.rt, pixels)?));
+        }
+        &target.shield_bitmap.as_ref().unwrap().1
+    };
+    unsafe {
+        target.rt.DrawBitmap(
+            bitmap,
+            Some(&area),
+            opacity,
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            None,
+        );
+    }
+    Ok(())
+}
+
+fn draw_flyout(target: &mut Target, frame: &FlyoutFrame) -> Result<()> {
+    background(target, frame.palette);
+    let shown = || frame.hidden.iter().filter_map(|&index| frame.tray.get(index));
+    target.tray.retain(|key, _| {
+        shown().any(|shown| shown.icon.key() == *key)
+            || frame.tray_exits.iter().any(|exit| exit.shown.icon.key() == *key)
+    });
+    let scale = frame.dpi as f32 / 96.0;
+    let snap = |dip: f32| (dip * scale).round() / scale;
+    let zoom = frame.geometry.zoom;
+    for (index, icon) in shown().enumerate() {
+        let ([hl, ht, hr, hb], opacity) =
+            frame
+                .geometry
+                .cell(index, frame.tray_motion.get(&icon.icon.key()), frame.now);
+        if frame.hover == Some(index) {
+            unsafe {
+                target.brush.SetColor(&frame.palette.row_selected);
+                target.rt.FillRoundedRectangle(
+                    &rounded(
+                        rect(snap(hl + 2.0), snap(ht + 2.0), snap(hr - 2.0), snap(hb - 2.0)),
+                        TILE_RADIUS,
+                    ),
+                    &target.brush,
+                );
+            }
+        }
+        tray_icon(target, frame.dpi, icon, (hl + hr) / 2.0, (ht + hb) / 2.0, opacity, zoom)?;
+    }
+    for exit in frame.tray_exits.iter().filter(|exit| exit.motion.cell.is_some()) {
+        let ([left, top, right, bottom], opacity) = frame.geometry.cell(0, Some(&exit.motion), frame.now);
+        tray_icon(
+            target,
+            frame.dpi,
+            &exit.shown,
+            (left + right) / 2.0,
+            (top + bottom) / 2.0,
+            opacity,
+            zoom,
+        )?;
+    }
+    Ok(())
+}
+
+/// A one-pixel rule across the row at `x`, turning with the dock's edge.
+fn separator(target: &Target, frame: &Frame, x: f32) {
+    let hairline = frame.hairline();
+    let x = frame.snap(x - hairline / 2.0);
+    let center = frame.layout.cross(frame.layout_scale) / 2.0;
+    let half = 6.0 * frame.layout_scale;
+    unsafe {
+        target.brush.SetColor(&D2D1_COLOR_F {
+            a: if frame.palette.text.r > 0.5 { 0.14 } else { 0.12 },
+            ..frame.palette.text
+        });
+        let area = if frame.edge.vertical() {
+            frame.snap_rect(center - half, x, center + half, x + hairline)
+        } else {
+            frame.snap_rect(x, center - half, x + hairline, center + half)
+        };
+        target.rt.FillRectangle(&area, &target.brush);
+    }
+}
+
+unsafe fn draw(target: &mut Target, formats: &Formats, frame: &Frame) -> Result<()> {
+    unsafe {
+        let Frame {
+            palette: p,
+            items,
+            icons,
+            app_icon_size,
+            scroll,
+            ..
+        } = frame;
+        // The launcher may already have transformed the target. Every band is
+        // placed relative to that transform, then the original is restored.
+        let mut base = Matrix3x2::identity();
+        if frame.edge.vertical() {
+            target.rt.GetTransform(&mut base);
+        }
+        let running = frame.count();
+        if frame.layout.apps.divider() {
+            separator(
+                target,
+                frame,
+                frame.layout.left(frame.layout.apps.pinned + 1, frame.layout_scale)
+                    - logic::separator_width(frame.layout_scale) / 2.0,
+            );
+        }
+        let foreground = GetForegroundWindow().0 as isize;
+        let now = frame.now;
+        let has_attention = !frame.attention.is_empty();
+        let (root_foreground, pulse_now, slowdown) = if has_attention {
+            (
+                crate::commands::open_windows::root_owner(foreground),
+                Instant::now(),
+                crate::util::perf::slowdown(),
+            )
+        } else {
+            (0, now, 1.0)
+        };
+        target.bitmaps.retain(|key, _| icons.contains_key(key));
+        let cross = frame
+            .layout
+            .cross_left(frame.layout.apps.cross(frame.layout_scale), frame.layout_scale);
+        let slot = if frame.edge.vertical() {
+            frame.layout.apps.cross(frame.layout_scale)
+        } else {
+            frame.layout.apps.step(frame.layout_scale)
+        };
+        for index in usize::from(!frame.layout.launcher)..=running {
+            let item = index.checked_sub(1).and_then(|i| items.get(i + scroll));
+            let transition = item.and_then(|item| frame.app_motion.get(&item.key));
+            let (draw_x, opacity) = motion::app_slot(frame.layout, index, *scroll, frame.layout_scale, transition, now);
+            if frame.edge.vertical() {
+                target.rt.SetTransform(&frame.band(base, draw_x, cross));
+            }
+            let active = item.is_some_and(|item| item.windows.iter().any(|window| window.hwnd == foreground));
+            let attention = if has_attention {
+                item.and_then(|item| {
+                    frame.attention.pulse_at(
+                        item.windows
+                            .iter()
+                            .map(|window| window.hwnd)
+                            .filter(|&hwnd| hwnd != foreground && hwnd != root_foreground),
+                        pulse_now,
+                        slowdown,
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(pulse) = attention {
+                let pulse = if frame.animations_enabled { pulse } else { 0.0 };
+                let fill = attention_tile_color(p, pulse, opacity);
+                tile(
+                    target,
+                    frame,
+                    draw_x + 2.0 * frame.layout_scale,
+                    draw_x + slot - 2.0 * frame.layout_scale,
+                    &fill,
+                );
+            }
+            let progress = frame.hover_levels.get(index).copied().unwrap_or(0.0);
+            if progress > 0.0 {
+                let mut color = p.row_selected;
+                color.a *= crate::ease::smoothstep(progress) * opacity;
+                tile(
+                    target,
+                    frame,
+                    draw_x + 2.0 * frame.layout_scale,
+                    draw_x + slot - 2.0 * frame.layout_scale,
+                    &color,
+                );
+            }
+            let lift = if item.is_some() {
+                2.0 * crate::ease::smoothstep(progress)
+            } else {
+                0.0
+            };
+            let icon_size = *app_icon_size * motion::zoom(opacity);
+            let icon_top = ICON_CENTER_Y * frame.layout_scale - icon_size / 2.0 - lift * frame.layout_scale;
+            let icon_rect = frame.snap_rect(
+                draw_x + (slot - icon_size) / 2.0,
+                icon_top,
+                draw_x + (slot + icon_size) / 2.0,
+                icon_top + icon_size,
+            );
+            let Some(item) = item else {
+                // A quiet search affordance leaves the accent to the running indicator.
+                target.brush.SetColor(&p.icon);
+                text(&target.rt, &target.brush, &formats.search, "\u{E721}", icon_rect);
+                continue;
+            };
+            let icon = if item.is_uac {
+                frame.shield.as_ref().map(|pixels| (None, pixels))
+            } else {
+                icons
+                    .get_key_value(&item.app.id)
+                    .or_else(|| item.exe_icon.as_ref().and_then(|key| icons.get_key_value(key)))
+                    .map(|(key, pixels)| (Some(key.as_str()), pixels))
+            };
+            if let Some((key, pixels)) = icon {
+                draw_app_bitmap(target, key, pixels, icon_rect, opacity)?;
+            } else {
+                let mut tile_color = p.tile;
+                tile_color.a *= opacity;
+                target.brush.SetColor(&tile_color);
+                target.rt.FillRoundedRectangle(&rounded(icon_rect, 6.0), &target.brush);
+                let mut text_color = p.text;
+                text_color.a *= opacity;
+                target.brush.SetColor(&text_color);
+                let initial = initial(&item.app.name);
+                text(&target.rt, &target.brush, &formats.letter, initial.as_str(), icon_rect);
+            }
+            if !item.windows.is_empty() {
+                // A dot for running apps, an amber pill when waiting on the user, a longer
+                // accent dash for the foreground one, and a second mark for extra windows.
+                const GAP: f32 = 2.0;
+                let mut marks_buf = [(0.0f32, p.indicator); 2];
+                let marks: &[(f32, D2D1_COLOR_F)] = match (active, attention.is_some(), item.windows.len() > 1) {
+                    (true, true, _) => {
+                        marks_buf = [(11.0, p.accent), (8.0, p.warning)];
+                        &marks_buf
+                    }
+                    (true, false, false) => {
+                        marks_buf[0] = (11.0, p.accent);
+                        &marks_buf[..1]
+                    }
+                    (true, false, true) => {
+                        marks_buf = [(11.0, p.accent), (3.0, p.indicator)];
+                        &marks_buf
+                    }
+                    (false, true, false) => {
+                        marks_buf[0] = (8.0, p.warning);
+                        &marks_buf[..1]
+                    }
+                    (false, true, true) => {
+                        marks_buf = [(8.0, p.warning), (3.0, p.indicator)];
+                        &marks_buf
+                    }
+                    (false, false, false) => {
+                        marks_buf[0] = (3.0, p.indicator);
+                        &marks_buf[..1]
+                    }
+                    (false, false, true) => {
+                        marks_buf = [(3.0, p.indicator), (3.0, p.indicator)];
+                        &marks_buf
+                    }
+                };
+                let total = marks.iter().map(|&(w, _)| w).sum::<f32>() + GAP * (marks.len() - 1) as f32;
+                let mut left = draw_x + slot / 2.0 - total / 2.0 * frame.layout_scale;
+                for &(width, mut indicator) in marks {
+                    indicator.a *= opacity;
+                    target.brush.SetColor(&indicator);
+                    target.rt.FillRoundedRectangle(
+                        &rounded(
+                            frame.snap_rect(
+                                left,
+                                INDICATOR_TOP * frame.layout_scale,
+                                left + width * frame.layout_scale,
+                                (INDICATOR_TOP + 3.0) * frame.layout_scale,
+                            ),
+                            1.5 * frame.layout_scale,
+                        ),
+                        &target.brush,
+                    );
+                    left += (width + GAP) * frame.layout_scale;
+                }
+            }
+        }
+        for exit in frame.app_exits {
+            let (position, opacity, _) = exit.motion.value(now);
+            if opacity <= 0.0 || position - (*scroll as f32) < -1.0 || position - *scroll as f32 > running as f32 {
+                continue;
+            }
+            let along = frame.layout.app_exit_left(position, *scroll, frame.layout_scale);
+            if frame.edge.vertical() {
+                target.rt.SetTransform(&frame.band(base, along, cross));
+            }
+            let size = *app_icon_size * motion::zoom(opacity);
+            let top = ICON_CENTER_Y * frame.layout_scale - size / 2.0;
+            let rect = frame.snap_rect(
+                along + (slot - size) / 2.0,
+                top,
+                along + (slot + size) / 2.0,
+                top + size,
+            );
+            let icon = if exit.key.is_none() {
+                frame.shield.as_ref().map(|pixels| (None, pixels))
+            } else {
+                icons
+                    .get_key_value(&exit.app.id)
+                    .or_else(|| exit.exe_icon.as_ref().and_then(|key| icons.get_key_value(key)))
+                    .map(|(key, pixels)| (Some(key.as_str()), pixels))
+            };
+            if let Some((key, pixels)) = icon {
+                draw_app_bitmap(target, key, pixels, rect, opacity)?;
+            } else {
+                let mut tile_color = p.tile;
+                tile_color.a *= opacity;
+                target.brush.SetColor(&tile_color);
+                target.rt.FillRoundedRectangle(&rounded(rect, 6.0), &target.brush);
+                let mut text_color = p.text;
+                text_color.a *= opacity;
+                target.brush.SetColor(&text_color);
+                let initial = initial(&exit.app.name);
+                text(&target.rt, &target.brush, &formats.letter, initial.as_str(), rect);
+            }
+        }
+        if frame.edge.vertical() {
+            target.rt.SetTransform(&base);
+        }
+        Ok(())
+    }
+}
+
+fn text(
+    rt: &ID2D1HwndRenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    format: &IDWriteTextFormat,
+    text: &str,
+    area: D2D_RECT_F,
+) {
+    with_utf16(text, |text| unsafe {
+        rt.DrawText(
+            text,
+            format,
+            &area,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    });
+}
+
+/// A few characters formatted where they are drawn, without the heap: a
+/// percentage, a countdown, a tile's initial. Anything past its room is cut.
+#[derive(Default)]
+struct Short {
+    bytes: [u8; 24],
+    len: usize,
+}
+
+impl Short {
+    fn new(args: std::fmt::Arguments) -> Self {
+        let mut short = Self::default();
+        // Text that ran out of room keeps what fit.
+        let _ = std::fmt::Write::write_fmt(&mut short, args);
+        short
+    }
+
+    fn as_str(&self) -> &str {
+        // Only whole characters are ever written.
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Write for Short {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let room = &mut self.bytes[self.len..];
+        let fits = text.floor_char_boundary(text.len().min(room.len()));
+        room[..fits].copy_from_slice(&text.as_bytes()[..fits]);
+        self.len += fits;
+        if fits == text.len() {
+            Ok(())
+        } else {
+            Err(std::fmt::Error)
+        }
+    }
+}
+
+/// The capital a fallback tile shows for an app with no icon.
+fn initial(name: &str) -> Short {
+    Short::new(format_args!("{}", name.chars().next().unwrap_or('?').to_uppercase()))
+}
+
+/// Segoe Fluent Icons speaker: muted, silent, or one to three waves.
+fn volume_glyph(percent: u32, muted: bool) -> &'static str {
+    match (muted, percent) {
+        (true, _) => "\u{E74F}",
+        (_, 0) => "\u{E992}",
+        (_, 1..=33) => "\u{E993}",
+        (_, 34..=66) => "\u{E994}",
+        _ => "\u{E995}",
+    }
+}
+
+/// Segoe Fluent Icons battery in tenths, from Battery0 (U+EBA0) or BatteryCharging0 (U+EBAB).
+fn battery_glyph(percent: u32, charging: bool) -> Option<char> {
+    let first = if charging { 0xEBAB } else { 0xEBA0 };
+    char::from_u32(first + (percent.min(100) + 5) / 10)
+}
+
+/// A separator, the status matrix and the two-line clock.
+fn draw_status(target: &mut Target, formats: &Formats, frame: &Frame) -> Result<()> {
+    let Frame {
+        palette: p,
+        status,
+        hover_part,
+        hover_part_level,
+        ..
+    } = frame;
+    target.tray.retain(|key, _| {
+        frame.tray.iter().any(|shown| shown.icon.key() == *key)
+            || frame.tray_exits.iter().any(|exit| exit.shown.icon.key() == *key)
+    });
+    let mut base_transform = Matrix3x2::identity();
+    if frame.edge.vertical() {
+        unsafe { target.rt.GetTransform(&mut base_transform) };
+    }
+    let mut previous_right = None;
+    for (_, left, width) in frame.layout.sections(frame.layout_scale) {
+        if previous_right.is_some_and(|right| left - right > frame.layout.own_inner_gap(frame.layout_scale) + 0.01) {
+            separator(target, frame, left - logic::separator_width(frame.layout_scale) / 2.0);
+        }
+        previous_right = Some(left + width);
+    }
+    for part in frame.layout.parts() {
+        let Some(left) = frame.layout.part_left(part, frame.layout_scale) else {
+            continue;
+        };
+        let tray_icon_at = if let Part::Tray(index) = part {
+            frame.inline.get(index).and_then(|&i| frame.tray.get(i)).map(|shown| {
+                let transition = frame
+                    .tray_motion
+                    .get(&shown.icon.key())
+                    .and_then(|motion| motion.inline);
+                (
+                    shown,
+                    motion::inline_slot(left, index, frame.edge, frame.layout_scale, transition, frame.now),
+                )
+            })
+        } else {
+            None
+        };
+        let (along, opacity) = tray_icon_at.map_or((left, 1.0), |(_, position)| position);
+        let part_width = frame.layout.part_width(part, frame.layout_scale);
+        let left = along;
+        let right = left + part_width;
+        // Down a side the chevron and tray icons keep their compact run, so
+        // their highlight is only as tall as that run.
+        let compact = frame.edge.vertical() && matches!(part, Part::Chevron | Part::Tray(_));
+        let run = if compact {
+            frame.layout.part_along(part, frame.layout_scale)
+        } else {
+            0.0
+        };
+        if frame.edge.vertical() {
+            let cross = frame.layout.cross_left(part_width, frame.layout_scale);
+            let transform = if compact {
+                frame.compact(base_transform, left, along, run, cross)
+            } else {
+                frame.band(base_transform, along, cross)
+            };
+            unsafe { target.rt.SetTransform(&transform) };
+        }
+        let highlight = |color: &D2D1_COLOR_F| {
+            let (left, right) = (left + 2.0 * frame.layout_scale, right - 2.0 * frame.layout_scale);
+            if compact {
+                let middle = (TILE_TOP + TILE_BOTTOM) / 2.0 * frame.layout_scale;
+                let half = run / 2.0 - 2.0 * frame.layout_scale;
+                tile_span(target, frame, (left, middle - half), (right, middle + half), color);
+            } else {
+                tile(target, frame, left, right, color);
+            }
+        };
+        let open_chevron = part == Part::Chevron && frame.flyout_open;
+        if *hover_part == Some(part) && *hover_part_level > 0.0 && !(open_chevron && frame.edge.vertical()) {
+            let mut color = p.row_selected;
+            color.a *= crate::ease::smoothstep(*hover_part_level) * opacity;
+            highlight(&color);
+        }
+        if open_chevron {
+            highlight(&p.row_selected);
+        }
+        match part {
+            Part::Chevron => {
+                unsafe { target.brush.SetColor(&p.icon) };
+                let glyph = chevron_glyph(frame.flyout_open, frame.edge);
+                let area = rect(
+                    left,
+                    TILE_TOP * frame.layout_scale,
+                    right,
+                    TILE_BOTTOM * frame.layout_scale,
+                );
+                text(&target.rt, &target.brush, &formats.chevron, glyph, area);
+                continue;
+            }
+            Part::Tray(_) => {
+                if let Some((shown, _)) = tray_icon_at {
+                    let middle = (TILE_TOP + TILE_BOTTOM) / 2.0 * frame.layout_scale;
+                    tray_icon(target, frame.dpi, shown, (left + right) / 2.0, middle, opacity, 1.0)?;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let (rt, brush) = (&target.rt, &target.brush);
+        let upper = rect(left, UPPER.0 * frame.layout_scale, right, UPPER.1 * frame.layout_scale);
+        let lower = rect(left, LOWER.0 * frame.layout_scale, right, LOWER.1 * frame.layout_scale);
+        // Levels live in the glyphs; numbers appear on hover, or when they need attention.
+        let hovering = matches!(hover_part, Some(Part::Status | Part::Icon(_)));
+        let middle = rect(
+            left,
+            TILE_TOP * frame.layout_scale,
+            right,
+            TILE_BOTTOM * frame.layout_scale,
+        );
+        unsafe {
+            match part {
+                Part::Status | Part::Icon(_) => {
+                    let radios = frame.radios;
+                    let volume = status.volume.map_or("\u{E767}", |v| volume_glyph(v.percent, v.muted));
+                    let mut battery = [0u8; 4];
+                    let battery: &str = status
+                        .battery
+                        .map_or_else(|| battery_glyph(0, false), |b| battery_glyph(b.percent, b.charging))
+                        .map_or("", |glyph| glyph.encode_utf8(&mut battery));
+                    let wifi = super::status::wifi_icon(radios.read, radios.wired, radios.wifi.as_ref());
+                    let bluetooth = super::status::bluetooth_icon(radios.read, radios.bluetooth.as_ref());
+                    let cells = [
+                        (volume, status.volume.is_some(), false),
+                        (
+                            battery,
+                            status.battery.is_some(),
+                            status.battery.is_some_and(|b| b.percent <= 20 && !b.charging),
+                        ),
+                        // Until the first reading, the radios look present rather than missing.
+                        (wifi.glyph, true, false),
+                        (bluetooth.glyph, true, false),
+                    ];
+                    let group = match part {
+                        Part::Icon(item) => logic::STATUS_ITEMS.map(|candidate| candidate == item),
+                        _ => frame.layout.status.group,
+                    };
+                    for (item, mut x, y, size) in logic::status_cells(group, frame.edge) {
+                        let own = matches!(part, Part::Icon(_));
+                        if own {
+                            x = ((right - left) / frame.layout_scale - size) / 2.0;
+                        }
+                        let i = item as usize;
+                        // Exactly the stable upper/lower geometry, formats and colours.
+                        if own && i < 2 {
+                            let percent = if i == 0 {
+                                status.volume.map(|v| v.percent)
+                            } else {
+                                status.battery.map(|b| b.percent)
+                            };
+                            if let Some(percent) = percent {
+                                let low = cells[i].2;
+                                let muted = i == 0 && status.volume.is_some_and(|v| v.muted);
+                                let color = if low { &p.warning } else { &p.icon };
+                                if hovering || low || muted {
+                                    brush.SetColor(color);
+                                    text(rt, brush, &formats.glyph, cells[i].0, upper);
+                                    let percent = Short::new(format_args!("{percent}%"));
+                                    let value = if muted { crate::i18n::tr("Muted") } else { percent.as_str() };
+                                    text(rt, brush, &formats.value, value, lower);
+                                } else {
+                                    brush.SetColor(color);
+                                    text(rt, brush, &formats.glyph, cells[i].0, middle);
+                                }
+                            }
+                            continue;
+                        }
+                        let (glyph, present, low) = cells[i];
+                        let full = size > logic::status_cell_size(frame.edge);
+                        let detail = size / 20.0;
+                        let scale = frame.layout_scale;
+                        let mut color = if low { p.warning } else { p.icon };
+                        let radio = match i {
+                            2 => Some(wifi),
+                            3 => Some(bluetooth),
+                            _ => None,
+                        };
+                        let off = radio.is_some_and(|r| r.crossed);
+                        if let Some(radio) = radio {
+                            color.a *= radio.opacity;
+                        } else if !present {
+                            color.a *= 0.3;
+                        }
+                        let format = if own {
+                            &formats.glyph
+                        } else if full {
+                            &formats.status_icon
+                        } else {
+                            &formats.matrix
+                        };
+                        let cell = rect(
+                            left + x * scale,
+                            y * scale,
+                            left + (x + size) * scale,
+                            (y + size) * scale,
+                        );
+                        if i == 2 && super::status::is_partial_wifi(glyph) {
+                            // The full fan, faint, behind the bars the signal fills, as
+                            // Windows draws it, so a weak signal keeps the icon's size.
+                            brush.SetColor(&D2D1_COLOR_F {
+                                a: color.a * 0.3,
+                                ..color
+                            });
+                            text(rt, brush, format, "\u{E701}", cell);
+                        }
+                        brush.SetColor(&color);
+                        text(rt, brush, format, glyph, cell);
+                        {
+                            if off {
+                                use windows_numerics::Vector2;
+                                rt.DrawLine(
+                                    Vector2 {
+                                        X: left + (x + 4.0 * detail) * scale,
+                                        Y: (y + 16.0 * detail) * scale,
+                                    },
+                                    Vector2 {
+                                        X: left + (x + 16.0 * detail) * scale,
+                                        Y: (y + 4.0 * detail) * scale,
+                                    },
+                                    brush,
+                                    scale,
+                                    None,
+                                );
+                            } else if i == 3 && bluetooth.badge {
+                                text(
+                                    rt,
+                                    brush,
+                                    &formats.badge,
+                                    "\u{E73E}",
+                                    rect(
+                                        left + (x + 12.0 * detail) * scale,
+                                        (y + 12.0 * detail) * scale,
+                                        left + (x + 20.0 * detail) * scale,
+                                        (y + 20.0 * detail) * scale,
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+                Part::Clock => {
+                    let focus = frame.focus.as_ref();
+                    if focus.is_some_and(|focus| focus.done) {
+                        tile(target, frame, left, right, &attention_tile_color(p, 1.0, 1.0));
+                    }
+                    let shown = focus.filter(|focus| !focus.done);
+                    brush.SetColor(if shown.is_some() { &p.accent } else { &p.text });
+                    let countdown = shown.map(|focus| Short::new(format_args!("{}", focus.left)));
+                    let time = countdown.as_ref().map_or(status.time.as_str(), Short::as_str);
+                    if frame.edge.vertical()
+                        && let Some(side_time) = formats.side_time.get()
+                    {
+                        // The side dock keeps only the time, centered in its
+                        // thin band; clicking it opens Notifications instead.
+                        let area = rect(left, 14.0 * frame.layout_scale, right, 42.0 * frame.layout_scale);
+                        text(rt, brush, side_time, time, area);
+                    } else if let Some(focus) = shown {
+                        text(rt, brush, &formats.time, time, upper);
+                        // A line under the countdown that shrinks to nothing.
+                        let scale = frame.layout_scale;
+                        let middle = (left + right) / 2.0;
+                        let half = 23.0 * scale;
+                        let thick = frame.snap(2.0 * scale).max(frame.hairline());
+                        let top = frame.snap((lower.top + lower.bottom) / 2.0 - thick / 2.0);
+                        let track = rect(frame.snap(middle - half), top, frame.snap(middle + half), top + thick);
+                        brush.SetColor(&D2D1_COLOR_F { a: 0.16, ..p.text });
+                        rt.FillRoundedRectangle(&rounded(track, thick / 2.0), brush);
+                        let end = track.left + (track.right - track.left) * focus.fraction.clamp(0.0, 1.0);
+                        brush.SetColor(&p.accent);
+                        rt.FillRoundedRectangle(
+                            &rounded(rect(track.left, track.top, end, track.bottom), thick / 2.0),
+                            brush,
+                        );
+                    } else {
+                        text(rt, brush, &formats.time, time, upper);
+                        brush.SetColor(&p.subtext);
+                        let date = if focus.is_some() {
+                            crate::i18n::tr("Time's up")
+                        } else {
+                            status.date.as_str()
+                        };
+                        text(rt, brush, &formats.value, date, lower);
+                    }
+                }
+                Part::Chevron | Part::Tray(_) => {}
+            }
+        }
+    }
+    if let Some(base) = frame.layout.section_left(logic::Section::Tray, frame.layout_scale) {
+        let chevron = frame.layout.tray.map_or(0.0, |tray| tray.chevron_width(frame.edge));
+        let tray_width = Part::Tray(0).width(frame.edge);
+        for exit in frame.tray_exits {
+            let Some(inline) = exit.motion.inline else { continue };
+            let (position, opacity, _) = inline.value(frame.now);
+            let along = base + (chevron + (position + 0.5) * tray_width) * frame.layout_scale;
+            let mut x = along;
+            if frame.edge.vertical() {
+                let cross = frame.layout.cross(frame.layout_scale) / 2.0;
+                // `along` is the icon's centre here, so it runs no further.
+                unsafe {
+                    target
+                        .rt
+                        .SetTransform(&frame.compact(base_transform, 0.0, along, 0.0, cross))
+                };
+                x = 0.0;
+            }
+            tray_icon(
+                target,
+                frame.dpi,
+                &exit.shown,
+                x,
+                (TILE_TOP + TILE_BOTTOM) / 2.0 * frame.layout_scale,
+                opacity,
+                1.0,
+            )?;
+        }
+    }
+    if frame.edge.vertical() {
+        unsafe { target.rt.SetTransform(&base_transform) };
+    }
+    Ok(())
+}
+
+fn attention_tile_color(palette: &Palette, pulse: f32, opacity: f32) -> D2D1_COLOR_F {
+    let dark = palette.text.r > 0.5;
+    D2D1_COLOR_F {
+        a: ((if dark { 0.18 } else { 0.14 }) + 0.14 * pulse) * opacity,
+        ..palette.warning
+    }
+}
+
+#[cfg(test)]
+mod own_width_tests {
+    use super::*;
+
+    #[test]
+    fn chevron_glyphs_match_taskbar_and_turn_on_side_edges() {
+        use logic::Edge;
+        assert_eq!(chevron_glyph(false, Edge::Bottom), "\u{E70E}");
+        assert_eq!(chevron_glyph(true, Edge::Bottom), "\u{E70D}");
+        assert_eq!(chevron_glyph(false, Edge::Left), "\u{E76C}");
+        assert_eq!(chevron_glyph(true, Edge::Left), "\u{E76B}");
+        assert_eq!(chevron_glyph(false, Edge::Right), "\u{E76B}");
+        assert_eq!(chevron_glyph(true, Edge::Right), "\u{E76C}");
+    }
+
+    #[test]
+    fn percentage_measurement_is_cached_and_fits_stable_slots() -> Result<()> {
+        let mut renderer = Renderer::new()?;
+        for scale in [0.75, 1.0, 1.25, 2.0] {
+            let width = renderer.percent_width(scale)?;
+            assert!(width > 17.0 && width + 4.0 <= 46.0);
+            assert_eq!(renderer.percent_width(scale)?, width);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn short_text_is_formatted_in_place_and_cut_at_a_whole_character() {
+        assert_eq!(Short::new(format_args!("{}%", 100)).as_str(), "100%");
+        assert_eq!(Short::new(format_args!("{}", Countdown(3900))).as_str(), "1:05:00");
+        assert_eq!(Short::new(format_args!("{}", Countdown(u64::MAX))).as_str().len(), 22);
+        // One lowercase letter can become two capitals.
+        for (name, shown) in [("wisp", "W"), ("\u{E9}clair", "\u{C9}"), ("\u{DF}eta", "SS"), ("", "?")] {
+            assert_eq!(initial(name).as_str(), shown);
+        }
+        // Twenty-four bytes of room: eight three-byte characters fill it, and
+        // a two-byte one is left out when only one byte remains.
+        let (euros, accents) = ("\u{20AC}".repeat(9), "\u{E9}".repeat(12));
+        assert_eq!(Short::new(format_args!("{euros}")).as_str(), &euros[..24]);
+        assert_eq!(
+            Short::new(format_args!("a{accents}")).as_str(),
+            format!("a{}", &accents[..22])
+        );
+    }
+
+    #[test]
+    fn battery_glyphs_run_from_empty_to_full_in_tenths() {
+        assert_eq!(battery_glyph(0, false), Some('\u{EBA0}'));
+        assert_eq!(battery_glyph(100, false), Some('\u{EBAA}'));
+        assert_eq!(battery_glyph(250, true), Some('\u{EBB5}'));
+        assert_eq!(battery_glyph(44, false), battery_glyph(40, false));
+    }
+}
