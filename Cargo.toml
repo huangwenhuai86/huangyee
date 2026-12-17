@@ -1,6 +1,6 @@
 [package]
 name = "huangyee"
-version = "0.10.1"
+version = "0.11.0"
 edition = "2024"
 description = "Minimal launcher: Everything search + time-based light/dark theme"
 license = "MIT"
