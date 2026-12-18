@@ -294,8 +294,14 @@ pub fn app_pixels(path: &str, size: i32) -> Option<IconPixels> {
     use windows::core::PCWSTR;
     let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
     unsafe {
-        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
-        let source = crate::indexer::load_icon(&item, size.max(64))?;
+        // Direct shell32 extraction first; the factory stack is the fallback.
+        let source = match crate::indexer::load_icon_path(path, size.max(64)) {
+            Some(pixels) => pixels,
+            None => {
+                let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+                crate::indexer::load_icon(&item, size.max(64))?
+            }
+        };
         let mut bgra = vec![0; (size * size * 4) as usize];
         for y in 0..size as usize {
             for x in 0..size as usize {

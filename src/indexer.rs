@@ -92,7 +92,15 @@ fn worker(requests: Receiver<()>, events: Sender<IndexEvent>, icon_size: i32, no
                 continue;
             }
             // Cache only loaded icons so the next rescan retries failed loads.
-            if let Some(pixels) = unsafe { load_icon(item, icon_size) } {
+            // Path-backed apps extract straight through shell32; the
+            // Windows.Storage factory stack only activates for package items
+            // without a file path.
+            let pixels = app
+                .path
+                .as_deref()
+                .and_then(|path| unsafe { load_icon_path(path, icon_size) })
+                .or_else(|| unsafe { load_icon(item, icon_size) });
+            if let Some(pixels) = pixels {
                 icons_loaded.insert(app.id.clone());
                 batch.push((app.id.clone(), Arc::new(pixels)));
             }
@@ -352,6 +360,61 @@ pub(crate) unsafe fn load_icon(item: &IShellItem, size: i32) -> Option<IconPixel
             .ok()?;
         let pixels = bitmap_pixels(bitmap);
         let _ = DeleteObject(bitmap.into());
+        pixels
+    }
+}
+
+// shell32!PrivateExtractIconsW is exported but undocumented and unbound in
+// windows-rs 0.62, so declare it directly against the import library.
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn PrivateExtractIconsW(
+        psz_file_name: *const u16,
+        n_icon_index: i32,
+        cx_phicon: i32,
+        cy_phicon: i32,
+        phicon: *mut windows::Win32::UI::WindowsAndMessaging::HICON,
+        pui_icon_count: *mut u32,
+        n_icons: u32,
+    ) -> i32;
+}
+
+/// Extracts an icon directly from shell32 for a file or shortcut path.
+/// `IShellItemImageFactory::GetImage` routes through the Windows.Storage
+/// image stack (thumbcache, WindowsCodecs, propsys) whose heaps stay
+/// resident in this process; PrivateExtractIconsW reads the icon resource
+/// or link target itself and leaves that stack dormant. Returns `None` for
+/// monochrome-only icons so callers can fall back to the factory path.
+
+pub(crate) unsafe fn load_icon_path(path: &str, size: i32) -> Option<IconPixels> {
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+    unsafe {
+        let wpath: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut icon = HICON(std::ptr::null_mut());
+        let mut count = 1u32;
+        let ok = PrivateExtractIconsW(wpath.as_ptr(), 0, size, size, &mut icon, &mut count, 1);
+        if ok == 0 || count == 0 || icon.0.is_null() {
+            return None;
+        }
+        let mut info = ICONINFO::default();
+        if GetIconInfo(icon, &mut info).is_err() {
+            let _ = DestroyIcon(icon);
+            return None;
+        }
+        let _ = DestroyIcon(icon);
+        let color = info.hbmColor;
+        if color.0.is_null() {
+            // Monochrome-only icon: let the caller retry via the factory.
+            if !info.hbmMask.0.is_null() {
+                let _ = DeleteObject(info.hbmMask.into());
+            }
+            return None;
+        }
+        let pixels = bitmap_pixels(color);
+        let _ = DeleteObject(color.into());
+        if !info.hbmMask.0.is_null() {
+            let _ = DeleteObject(info.hbmMask.into());
+        }
         pixels
     }
 }

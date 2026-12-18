@@ -489,6 +489,10 @@ fn read_state() -> State {
 }
 
 fn exe_icon(exe: &str, size: i32) -> Option<IconPixels> {
+    // Direct shell32 extraction first; the factory stack is the fallback.
+    if let Some(pixels) = unsafe { indexer::load_icon_path(exe, size) } {
+        return Some(pixels);
+    }
     unsafe {
         let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(exe), None).ok()?;
         indexer::load_icon(&item, size)
