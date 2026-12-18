@@ -2,6 +2,9 @@
 
 use windows::Win32::Foundation::ERROR_CANCELLED;
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
@@ -39,12 +42,78 @@ pub fn shell(command: &str, admin: bool) -> Result<()> {
     execute(&system_tool(r"System32\cmd.exe"), Some(&format!("/k {command}")), admin)
 }
 
+/// Windows 11 machines may ship without any Notepad: System32's copy can
+/// be gone and the Store alias absent too. Try each editor in turn instead
+/// of failing silently.
 pub fn notepad(path: &str) -> Result<()> {
-    execute(
-        &system_tool(r"System32\notepad.exe"),
-        Some(&format!("\"{path}\"")),
-        false,
-    )
+    let parameters = format!("\"{path}\"");
+    let mut last_error = None;
+    for tool in editor_candidates() {
+        if !std::path::Path::new(&tool).exists() {
+            continue;
+        }
+        match execute(&tool, Some(&parameters), false) {
+            Ok(()) => return Ok(()),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        windows::core::Error::new(windows::core::HRESULT(-1), "no text editor found")
+    }))
+}
+
+/// System32 Notepad first, then the Store alias, then Visual Studio Code:
+/// its App Paths registration, then the standard install directories.
+fn editor_candidates() -> Vec<String> {
+    let mut candidates = vec![system_tool(r"System32\notepad.exe")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let local = std::path::Path::new(&local);
+        candidates.push(
+            local
+                .join(r"Microsoft\WindowsApps\notepad.exe")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        candidates.push(
+            local
+                .join(r"Programs\Microsoft VS Code\Code.exe")
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if let Some(code) = app_paths_code(root) {
+            candidates.push(code);
+        }
+    }
+    candidates.push(r"C:\Program Files\Microsoft VS Code\Code.exe".into());
+    candidates.push(r"C:\Program Files (x86)\Microsoft VS Code\Code.exe".into());
+    candidates
+}
+
+/// The installer's App Paths registration for `code.exe`, e.g.
+/// `D:\Tools\Dev\Microsoft VS Code\Code.exe`.
+fn app_paths_code(root: HKEY) -> Option<String> {
+    let sub_key =
+        HSTRING::from(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\code.exe");
+    let mut buffer = [0u16; 512];
+    let mut size = (buffer.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(
+            root,
+            PCWSTR(sub_key.as_ptr()),
+            w!("code.exe"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    let text = String::from_utf16_lossy(&buffer[..end]);
+    (!text.is_empty()).then_some(text)
 }
 
 /// Shows the file's Properties, as the taskbar's menu does.
