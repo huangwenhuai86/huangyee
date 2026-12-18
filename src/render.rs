@@ -762,6 +762,7 @@ impl Renderer {
                 presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
             };
             let rt = self.d2d.CreateHwndRenderTarget(&props, &hwnd_props)?;
+            crate::memlog::note_render_target(rc.right as u32, rc.bottom as u32);
             rt.SetDpi(self.dpi, self.dpi);
             // Use grayscale text antialiasing because ClearType needs an opaque background.
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -1928,6 +1929,7 @@ unsafe fn bitmap(
         )
         .ok()?
     };
+    crate::memlog::note_bitmap(px.width, px.height);
     // A long search session can see thousands of distinct file icons.
     if cache.len() >= 2048 {
         cache.clear();

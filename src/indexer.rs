@@ -64,6 +64,7 @@ impl Indexer {
 }
 
 fn worker(requests: Receiver<()>, events: Sender<IndexEvent>, icon_size: i32, notify: impl Fn()) {
+    crate::memlog::set_tag(crate::memlog::tag::INDEXER);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }

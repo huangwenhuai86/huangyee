@@ -171,6 +171,8 @@ fn with_launcher_or_requeue(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
 }
 
 pub fn run() -> Result<()> {
+    // Startup-phase allocations (launcher, config, dock, renderer) count as "app".
+    crate::memlog::set_tag(crate::memlog::tag::APP);
     let _trace = util::perf::Session::new();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
@@ -3324,6 +3326,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Attribute this message's allocations to the module that owns it.
+    crate::memlog::set_tag(match msg {
+        WM_APP_FILES => crate::memlog::tag::FILES,
+        WM_APP_INDEX => crate::memlog::tag::INDEXER,
+        WM_APP_COMMANDS | WM_APP_NOW_LEVEL => crate::memlog::tag::COMMANDS,
+        WM_APP_FRAME | WM_PAINT => crate::memlog::tag::RENDER,
+        WM_DOCK_NUMBER | WM_DOCK_SPACE_PLACED => crate::memlog::tag::DOCK,
+        _ => crate::memlog::tag::APP,
+    });
     // The dock's app menu lands here when the dock shares the launcher's window.
     if DRAGGING.with(Cell::get)
         && matches!(
@@ -3367,6 +3378,7 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
     })
     .unwrap_or(false);
     if dock_message {
+        crate::memlog::set_tag(crate::memlog::tag::DOCK);
         return with_launcher(|l| l.dock.as_ref().unwrap().dispatch(msg, wparam, lparam)).unwrap_or(LRESULT(0));
     }
     match msg {

@@ -147,6 +147,7 @@ impl Drop for FileSearch {
 }
 
 fn worker(messages: Receiver<Message>, replies: Sender<Message>, mut output: Output<impl Fn()>) {
+    crate::memlog::set_tag(crate::memlog::tag::FILES);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }

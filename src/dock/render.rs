@@ -948,6 +948,7 @@ impl Renderer {
                         presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
                     },
                 )?;
+                crate::memlog::note_render_target(size.width, size.height);
                 rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                 self.target = Some(Target {
                     brush: rt.CreateSolidColorBrush(&palette.text, None)?,
@@ -961,6 +962,12 @@ impl Renderer {
             }
             let target = self.target.as_mut().unwrap();
             if target.size.width != size.width || target.size.height != size.height {
+                crate::memlog::note_rt_resize(
+                    target.size.width,
+                    target.size.height,
+                    size.width,
+                    size.height,
+                );
                 target.rt.Resize(&size)?;
                 target.size = size;
             }
@@ -1009,6 +1016,7 @@ fn cached_app_bitmap<'a>(
 ) -> Result<&'a ID2D1Bitmap> {
     if bitmaps.get(key).is_none_or(|(old, _)| !Arc::ptr_eq(old, pixels)) {
         bitmaps.insert(key.to_owned(), (pixels.clone(), create_app_bitmap(rt, pixels)?));
+        crate::memlog::note_bitmap(pixels.width, pixels.height);
     }
     Ok(&bitmaps[key].1)
 }

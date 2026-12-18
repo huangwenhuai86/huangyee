@@ -235,6 +235,7 @@ fn worker(
     icon_size: i32,
     notify: impl Fn() + Clone + Send + 'static,
 ) {
+    crate::memlog::set_tag(crate::memlog::tag::COMMANDS);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
