@@ -86,3 +86,11 @@
   - 全新重启 pid 12956（11:32，indexer 已启用）：Private 22.3 / WS 59.0 MiB、18 线程、Responding=True——与 Wave 3 启动期测量（21.9/58.6）一致；高于 Wave 2（12.6/27.0）因 indexer worker 启用属预期。
   - 单实例互斥（INSTANCE_MUTEX）：重复启动会立即退出；重启须先 Stop-Process 旧进程。
 - **剩余（均用户侧/待决定）**：① 实测 Alt+Space 并肉眼确认搜索结果含 Chrome（wisp 未运行，无热键冲突；huangyee.exe 现由本批启动、隐藏待命）；② 今晚 19:00 后查注册表 `Personalize\AppsUseLightTheme` 应为 0（深色）以确证时间主题 worker；③ 是否建 GitHub remote 并推送。
+
+## Wave 5（2026-12-18）— 原生 Settings 窗口与更新检查器移除 — DONE
+- 删文件（7）：update.rs、update_notice.rs、native_settings.rs（+pages.rs/controls.rs）、settings_system.rs、settings_config.rs；main.rs 删对应 5 个 mod；channel.rs 删 NATIVE_SETTINGS_MESSAGE/SETTINGS_CLASS（消息号 9/10 废弃勿复用）；search.rs 删 Action::Update；launch.rs 删 settings()/update_settings()/post_settings()；tray.rs 删 CMD_SETTINGS/UPDATE_BALLOON/notify_update/Settings 菜单项；config.rs 与 default-config.toml 删 check_for_updates。
+- app.rs（25 处）：删 update_state()、opens_settings、first_run、updates 字段及全部调用点；WM_HOTKEY 直达 toggle；PBT_APMRESUMEAUTOMATIC 块与 NATIVE_SETTINGS/UPDATE_BALLOON/update_notice::MESSAGE/WM_TIMER/通知点击各臂全删；TASKBAR_CREATED 臂内 updates.notify 删；Huangyee Settings 命令改为打开 config.toml（失败回落 Notepad）；tray Settings 菜单项删，Edit config file 保留。
+- migration.rs：wisp.exe→huangyee.exe 两处；迁移后 post 改 WM_APP_SHOW(0)。
+- 验证：cargo build --release Finished 37s（103 warnings，dead-code 增多属预期；i18n/settings 死 key 无害未动）；cargo test 374 过 / 3 败，3 个失败均为既有（基线 HEAD b3a1108 同样败 commands::finds_power_commands_time_and_settings、dark_mode::new_keys_default_through_the_fallbacks、config::missing_keys_keep_a_config_from_before_the_dock，另基线还败 settings_config::defaults_match_launcher——该文件本批已删）。
+- 残留（无害）：%APPDATA%\huangyee\update.toml；用户 config.toml 中的 check_for_updates 键（解析容忍未知键）。
+- Batch 2 候选：taskbar（app.rs ~40 处 + tray_host/proxy.rs:611 + dock.set_tray/WM_DOCK_SHOW_TASKBAR）、dock（4984 行）、screens/status_options/minimize/drag/morph/win_key/deferred；history 与 search 耦合。

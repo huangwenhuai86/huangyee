@@ -4,6 +4,11 @@ User-facing changes in each release. Each release on GitHub lists these notes an
 
 ## Unreleased
 
+### Removed
+
+- The native Settings window. Settings stay in `config.toml`: the tray's "Edit config file" and the Huangyee Settings command both open it.
+- The update checker: no update notifications, and no "Update Huangyee" entry in search results.
+
 ## 0.11.0 - 2026-12-17
 
 ### New
