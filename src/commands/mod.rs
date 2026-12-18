@@ -107,7 +107,7 @@ pub enum Command {
     Power(Power),
     /// Quits Huangyee. The launcher handles it, so the worker never sees it.
     Quit,
-    /// Opens Huangyee's own Settings. The launcher handles it too.
+    /// Opens Huangyee's config file. The launcher handles it too.
     HuangyeeSettings,
 }
 

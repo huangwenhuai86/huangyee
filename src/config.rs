@@ -121,13 +121,12 @@ impl Language {
     }
 }
 
-/// The one model of config.toml: the launcher runs on it and Settings shows
-/// and edits it. Keys missing from the user's file take their value from
-/// `config-0.3.toml`, then from the default config, so an old config means
-/// the same to both.
+/// The one model of config.toml: the launcher runs on it; users edit it in a
+/// text editor. Keys missing from the user's file take their value from
+/// `config-0.3.toml`, then from the default config, so an old config keeps
+/// working.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Config {
-    pub check_for_updates: bool,
     pub hide_taskbar: bool,
     pub dock: bool,
     pub dock_autohide: bool,
@@ -434,19 +433,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn update_flag_survives_an_unusable_dock_color() {
+    fn unusable_dock_color_warns() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        for enabled in [false, true] {
-            std::fs::write(
-                &path,
-                format!("dock_color = 'invalid'\ncheck_for_updates = {enabled}\n"),
-            )
-            .unwrap();
-            let (config, warning) = Config::read_at(&path).unwrap();
-            assert_eq!(config.check_for_updates, enabled);
-            assert!(warning.is_some());
-        }
+        std::fs::write(&path, "dock_color = 'invalid'\n").unwrap();
+        let (_config, warning) = Config::read_at(&path).unwrap();
+        assert!(warning.is_some());
     }
 
     #[test]

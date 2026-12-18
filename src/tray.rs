@@ -12,7 +12,6 @@ const ICON_ID: u32 = 1;
 
 pub const CMD_OPEN: u32 = 1;
 pub const CMD_RESCAN: u32 = 2;
-pub const CMD_SETTINGS: u32 = 3;
 pub const CMD_AUTOSTART: u32 = 4;
 pub const CMD_QUIT: u32 = 5;
 pub const CMD_CONFIG: u32 = 6;
@@ -52,36 +51,7 @@ pub fn remove(hwnd: HWND) {
     }
 }
 
-thread_local! {
-    static UPDATE_BALLOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub fn notify_update(hwnd: HWND, version: &str) -> bool {
-    let accepted = show_balloon(
-        hwnd,
-        crate::i18n::tr("Huangyee update"),
-        &crate::i18n::fmt(
-            "Huangyee {version} is available. Click to see what's new and update.",
-            &[("version", &version)],
-        ),
-        false,
-    );
-    UPDATE_BALLOON.set(accepted);
-    accepted
-}
-
-pub fn notification_click(event: u32) -> bool {
-    if event == NIN_BALLOONUSERCLICK {
-        return UPDATE_BALLOON.replace(false);
-    }
-    if event == NIN_BALLOONHIDE || event == NIN_BALLOONTIMEOUT {
-        UPDATE_BALLOON.set(false);
-    }
-    false
-}
-
 pub fn notify(hwnd: HWND, title: &str, message: &str, warning: bool) {
-    UPDATE_BALLOON.set(false);
     show_balloon(hwnd, title, message, warning);
 }
 
@@ -109,7 +79,6 @@ pub fn show_menu(hwnd: HWND, hotkey: &str, autostart: bool) -> u32 {
         item(MF_STRING, CMD_OPEN, &open);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         item(MF_STRING, CMD_RESCAN, crate::i18n::tr("Rescan apps"));
-        item(MF_STRING, CMD_SETTINGS, crate::i18n::tr("Settings"));
         item(MF_STRING, CMD_CONFIG, crate::i18n::tr("Edit config file"));
         item(
             if autostart { MF_STRING | MF_CHECKED } else { MF_STRING },

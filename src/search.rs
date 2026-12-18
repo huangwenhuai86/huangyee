@@ -83,7 +83,6 @@ pub enum Action {
     },
     SoundView,
     SurfaceBack,
-    Update,
     Copy(String),
     Open(String),
     Shell {

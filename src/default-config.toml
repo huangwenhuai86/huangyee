@@ -58,9 +58,6 @@ file_search_everything = true
 # whose names start with a dot, such as .git.
 file_search_exclude = ["node_modules", "AppData", "site-packages", "__pycache__", "venv", "target", "dist", "build", "Cache", "Code Cache", "GPUCache", "Service Worker", "IndexedDB", "Extensions"]
 
-# Check daily for new stable releases, except on metered connections.
-check_for_updates = false
-
 # Hide the Windows taskbar while Huangyee runs. The taskbar comes back when Huangyee
 # quits.
 hide_taskbar = false

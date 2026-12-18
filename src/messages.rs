@@ -1,7 +1,7 @@
 //! Every WM_APP message Huangyee uses, in one place so no two share a number.
 //! 3, 4 and 6 are also sent by other processes (a second Huangyee, the settings
-//! app), so they must keep their values. 9 is `update_notice::MESSAGE`, which
-//! the settings app shares, so it is defined there.
+//! app), so they must keep their values. 9 and 10 are retired: the update
+//! notice and the native settings window. Do not reuse their numbers.
 
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
@@ -71,8 +71,6 @@ mod tests {
             WM_APP_FRAME,
             WM_APP_NOW_LEVEL,
             WM_DOCK_NUMBER,
-            crate::update_notice::MESSAGE,
-            crate::channel::NATIVE_SETTINGS_MESSAGE,
             WM_SHOW_LAUNCHER,
             WM_REFRESH,
             WM_TRAY_CHANGED,

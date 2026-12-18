@@ -1,11 +1,11 @@
 //! Opens apps and URLs and runs commands through the Windows shell.
 
-use windows::Win32::Foundation::{ERROR_CANCELLED, LPARAM, WPARAM};
+use windows::Win32::Foundation::ERROR_CANCELLED;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 /// Uses `AppsFolder` to open both desktop and Microsoft Store apps.
@@ -93,33 +93,6 @@ fn reveal_with(
     }
     // A stale registration must not strand Open file location.
     select(path)
-}
-
-/// Opens Settings, on its welcome page for a first run.
-pub fn settings(welcome: bool) -> Result<()> {
-    post_settings(if welcome { 4 } else { 0 })
-}
-
-/// Opens Settings where updates are installed.
-pub fn update_settings() -> Result<()> {
-    post_settings(3)
-}
-
-/// Asks the launcher's window to open Settings, through its deferred window
-/// message. `page` is the number `native_settings::open` reads. Does nothing
-/// if the launcher's window is gone.
-fn post_settings(page: usize) -> Result<()> {
-    unsafe {
-        if let Ok(hwnd) = FindWindowW(crate::channel::LAUNCHER_CLASS, None) {
-            PostMessageW(
-                Some(hwnd),
-                crate::channel::NATIVE_SETTINGS_MESSAGE,
-                WPARAM(page),
-                LPARAM(0),
-            )?;
-        }
-    }
-    Ok(())
 }
 
 /// Ask the shell for the effective default verb, including machine-wide

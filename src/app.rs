@@ -36,7 +36,6 @@ use crate::surface::quick::Slot;
 use crate::surface::{self, Input, Library, Widget};
 use crate::taskbar::{self, Outcome, TaskbarWorker};
 use crate::theme::Palette;
-use crate::update_notice;
 use crate::{hotkey, launch, system, tray, util};
 
 use crate::messages::{
@@ -160,15 +159,6 @@ fn with_launcher<R>(f: impl FnOnce(&mut Launcher) -> R) -> Option<R> {
     result
 }
 
-pub fn update_state() -> update_notice::State {
-    LAUNCHER.with(|cell| {
-        cell.try_borrow()
-            .ok()
-            .and_then(|l| l.as_ref().map(|l| l.updates.state.clone()))
-            .unwrap_or_default()
-    })
-}
-
 /// Runs `f`, or posts the message again once the launcher is free.
 fn with_launcher_or_requeue(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, f: impl FnOnce(&mut Launcher)) {
     if with_launcher(f).is_none() {
@@ -184,8 +174,6 @@ pub fn run() -> Result<()> {
     let _trace = util::perf::Session::new();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
-    // Each of these opens Settings, on the page the arguments name.
-    let opens_settings = flag("--settings") || flag("--welcome") || flag("--page");
 
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -206,32 +194,18 @@ pub fn run() -> Result<()> {
             // Wait up to 3 s for a starting instance to create its window.
             for _ in 0..30 {
                 if let Ok(existing) = FindWindowW(CLASS_NAME, PCWSTR::null()) {
-                    if opens_settings
-                        && let Ok(exe) = std::env::current_exe()
-                        && !crate::migration::same_install_window(
-                            existing,
-                            exe.parent().unwrap_or(std::path::Path::new("")),
-                        )
-                    {
-                        return Err(windows::core::Error::new(
-                            E_FAIL,
-                            "Huangyee is running from another folder. Quit that copy before opening this installation.",
-                        ));
-                    }
                     let mut pid = 0;
                     GetWindowThreadProcessId(existing, Some(&mut pid));
                     let _ = AllowSetForegroundWindow(pid);
                     let msg = if flag("--quit") {
                         WM_APP_QUIT
-                    } else if opens_settings {
-                        crate::channel::NATIVE_SETTINGS_MESSAGE
                     } else {
                         WM_APP_SHOW
                     };
                     let _ = PostMessageW(
                         Some(existing),
                         msg,
-                        WPARAM(crate::native_settings::page_arg(&args)),
+                        WPARAM(0),
                         LPARAM(0),
                     );
                     return Ok(());
@@ -250,7 +224,6 @@ pub fn run() -> Result<()> {
         // Config::load creates the config on first run. It loads before the
         // renderer so the renderer builds its text formats in the
         // configured language.
-        let first_run = !Config::path().exists();
         if let Err(error) = Config::adopt_defaults() {
             eprintln!("New defaults: {error}");
         }
@@ -342,7 +315,6 @@ pub fn run() -> Result<()> {
             visible: false,
             editor: crate::editor::Editor::default(),
             searcher: Searcher::new(),
-            updates: update_notice::Checks::new(util::data_dir().join("update.toml")),
             results: Vec::new(),
             base_results: Vec::new(),
             file_results: Vec::new(),
@@ -394,24 +366,12 @@ pub fn run() -> Result<()> {
                 let _span = util::perf::Span::new("start");
                 l.start();
             }
-            l.updates.configure(l.hwnd, l.config.check_for_updates);
             capture::start(l);
             if let Some(error) = config_error {
                 tray::notify(l.hwnd, "Huangyee config", &error, true);
             }
-            l.updates.notify(l.hwnd);
-            if opens_settings {
-                let _ = PostMessageW(
-                    Some(l.hwnd),
-                    crate::channel::NATIVE_SETTINGS_MESSAGE,
-                    WPARAM(crate::native_settings::page_arg(&args)),
-                    LPARAM(0),
-                );
-            } else if flag("--show") {
+            if flag("--show") {
                 l.show();
-            } else if first_run && let Err(error) = launch::settings(true) {
-                // Onboarding is optional. Without the settings app, Huangyee starts as usual.
-                tray::notify(l.hwnd, "Could not open Settings", &error.message(), true);
             }
         });
 
@@ -493,7 +453,6 @@ struct Launcher {
 
     editor: crate::editor::Editor,
     searcher: Searcher,
-    updates: update_notice::Checks,
     /// What the launcher shows: `base_results` with `file_results` inserted
     /// before the web search result.
     results: Vec<ResultItem>,
@@ -700,11 +659,6 @@ struct Scope {
     query: String,
 }
 
-/// The release notes of a version on GitHub.
-fn release_notes(version: &str) -> String {
-    format!("https://github.com/SumirSeth/wisp/releases/tag/v{version}")
-}
-
 impl Launcher {
     fn start(&mut self) {
         self.sync_shell();
@@ -841,7 +795,6 @@ impl Launcher {
             crate::dock::clear_shared_formats();
             let _ = self.renderer.refresh_formats();
         }
-        self.updates.configure(self.hwnd, self.config.check_for_updates);
         self.taskbar_failures = 0;
         self.sync_shell();
         self.apply_theme();
@@ -1645,13 +1598,6 @@ impl Launcher {
         }
     }
 
-    fn read_update_notice(&mut self) {
-        self.updates.notify(self.hwnd);
-        if self.visible {
-            self.update_results();
-        }
-    }
-
     fn update_results(&mut self) {
         let _span = util::perf::Span::new("search");
         let height_before = self.window_h();
@@ -1698,36 +1644,7 @@ impl Launcher {
             self.base_results.extend(self.surfaces.search(self.editor.text()));
             self.base_results.extend(
                 self.searcher
-                    .search(self.editor.text(), &self.apps, &self.history, &self.config),
-            );
-        }
-        if !crate::channel::NIGHTLY
-            && self.config.check_for_updates
-            && self.editor.text().is_empty()
-            && self.updates.state.available()
-        {
-            let version = &self.updates.state.version;
-            self.base_results.insert(
-                0,
-                ResultItem::new(
-                    Kind::Command,
-                    format!("Update Huangyee to {version}"),
-                    "Open Settings to update",
-                    Action::Update,
-                )
-                .glyph("\u{E777}")
-                .verb("Update"),
-            );
-            self.base_results.insert(
-                1,
-                ResultItem::new(
-                    Kind::Command,
-                    format!("What's new in Huangyee {version}"),
-                    "Open the release notes",
-                    Action::Open(release_notes(version)),
-                )
-                .glyph("\u{E946}")
-                .verb("Open"),
+                     .search(self.editor.text(), &self.apps, &self.history, &self.config),
             );
         }
         if let Some(armed) = &self.armed {
@@ -1932,7 +1849,6 @@ impl Launcher {
                 self.leave_surface();
                 return;
             }
-            Action::Update => launch::update_settings(),
             Action::Copy(text) => system::set_clipboard(self.hwnd, text),
             Action::Open(target) => launch::open(target),
             Action::Shell { command, .. } if command.is_empty() => return,
@@ -2021,8 +1937,11 @@ impl Launcher {
                 return;
             },
             Command::HuangyeeSettings => {
-                if let Err(error) = launch::settings(false) {
-                    tray::notify(self.hwnd, "Could not open Settings", &error.message(), true);
+                let path = Config::path();
+                let path = path.to_string_lossy();
+                // Notepad can edit the config if Windows cannot open .toml files.
+                if launch::open(&path).is_err() {
+                    let _ = launch::notepad(&path);
                 }
                 self.hide_after_launch();
                 return;
@@ -2556,11 +2475,6 @@ impl Launcher {
             tray::CMD_RESCAN => {
                 self.indexer.rescan();
                 self.last_scan = Instant::now();
-            }
-            tray::CMD_SETTINGS => {
-                if let Err(error) = launch::settings(false) {
-                    tray::notify(self.hwnd, "Could not open Settings", &error.message(), true);
-                }
             }
             tray::CMD_CONFIG => {
                 let path = Config::path();
@@ -3306,18 +3220,6 @@ fn replay_pending_messages() {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if msg == WM_POWERBROADCAST && wparam.0 == PBT_APMRESUMEAUTOMATIC as usize {
-        // The theme filter below only passes battery-saver power broadcasts.
-        unsafe {
-            let _ = PostMessageW(
-                Some(hwnd),
-                update_notice::MESSAGE,
-                WPARAM(update_notice::CATCH_UP),
-                LPARAM(0),
-            );
-        }
-        return LRESULT(1);
-    }
     // The brightness payload is valid only during this call, before broadcast filtering or deferral.
     if msg == WM_POWERBROADCAST && wparam.0 == PBT_POWERSETTINGCHANGE as usize && lparam.0 != 0 {
         let setting = lparam.0 as *const POWERBROADCAST_SETTING;
@@ -3380,8 +3282,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     | WM_APP_COMMANDS
                     | WM_APP_NOW_LEVEL
                     | WM_APP_FRAME
-                    | update_notice::MESSAGE
-                    | crate::channel::NATIVE_SETTINGS_MESSAGE
                     | WM_CLOSE
                     | dock::WM_SHOW_NOW
                     | dock::WM_SHOW_LAUNCHER
@@ -3480,9 +3380,7 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
         WM_HOTKEY => {
             util::perf::input("hotkey_to_content");
-            if !crate::native_settings::record_hotkey(lparam) {
-                with_launcher(Launcher::toggle);
-            }
+            with_launcher(Launcher::toggle);
         }
         WM_DOCK_NUMBER => {
             with_launcher(|l| {
@@ -3492,11 +3390,6 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     dock.dispatch(msg, wparam, lparam);
                 }
             });
-        }
-        crate::channel::NATIVE_SETTINGS_MESSAGE => {
-            if let Err(error) = crate::native_settings::open(wparam.0) {
-                tray::notify(hwnd, "Could not open native Settings", &error.message(), true);
-            }
         }
         WM_APP_SHOW => {
             with_launcher(Launcher::show);
@@ -3508,26 +3401,10 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
         WM_APP_RELOAD => {
             with_launcher(|l| {
                 l.reload_config_if_changed();
-                l.read_update_notice();
                 if let Some(dock) = &mut l.dock {
                     dock.reload_pins();
                 }
             });
-        }
-        update_notice::MESSAGE => {
-            with_launcher(|l| match wparam.0 {
-                update_notice::CHECK_DONE => {
-                    if l.updates.complete(hwnd) {
-                        l.read_update_notice();
-                    }
-                }
-                update_notice::CATCH_UP => l.updates.catch_up(hwnd),
-                update_notice::CHECK_NOW => l.updates.start(hwnd, true),
-                _ => {}
-            });
-        }
-        WM_TIMER if wparam.0 == update_notice::TIMER => {
-            with_launcher(|l| l.updates.start(hwnd, false));
         }
         WM_APP_FRAME => {
             PACER.with(|pacer| {
@@ -3831,9 +3708,6 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
         }
         WM_ENDSESSION if wparam.0 != 0 => taskbar::emergency_restore(),
         tray::WM_TRAY => match loword(lparam.0 as usize) {
-            event if tray::notification_click(event) => {
-                let _ = launch::update_settings();
-            }
             WM_LBUTTONUP => {
                 with_launcher(Launcher::show);
             }
@@ -3860,7 +3734,6 @@ unsafe fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             // Explorer removes tray icons when it restarts.
             with_launcher(|l| {
                 tray::add(l.hwnd, l.tray_icon, &l.tooltip());
-                l.updates.notify(l.hwnd);
                 // The new Explorer shows its taskbar again.
                 l.on_taskbar_message(m);
             });
