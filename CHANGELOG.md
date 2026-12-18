@@ -4,10 +4,16 @@ User-facing changes in each release. Each release on GitHub lists these notes an
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-18
+
+### Changed
+
+- Renamed from Wisp to Huangyee. The app name, window class and data directory (`%APPDATA%\huangyee`) change; an existing Wisp config migrates on first run.
+
 ### Removed
 
-- The native Settings window. Settings stay in `config.toml`: the tray's "Edit config file" and the Huangyee Settings command both open it.
-- The update checker: no update notifications, and no "Update Huangyee" entry in search results.
+- The native Settings window, the About page and the dock/advanced settings block. Settings stay in `config.toml`: the tray's "Edit config file" and the Huangyee Settings command both open it.
+- The update checker and its UI: no update notifications, and no "Update Huangyee" entry in search results.
 
 ## 0.11.0 - 2026-12-17
 
