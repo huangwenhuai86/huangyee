@@ -125,7 +125,12 @@ impl Everything {
         if self.failed_at.is_some_and(|t| t.elapsed() < self.retry_after) {
             return None;
         }
-        let target = window()?;
+        let target = match window() {
+            Some(t) => t,
+            None => {
+                return None;
+            }
+        };
         let deadline = Instant::now() + ANSWER_WITHIN;
         if self.loaded != Some(target.0 as isize) {
             let mut is_loaded = 0usize;
@@ -176,10 +181,12 @@ impl Everything {
     /// Reads the reply to the pending query. `None` if it's malformed.
     pub(super) fn answer(&mut self, bytes: &[u8]) -> Option<Vec<Row>> {
         self.cancel();
-        let rows = parse(bytes, self.max)?;
+        let parsed = parse(bytes, self.max);
+        let rows = parsed?;
         self.failed_at = None;
         self.retry_after = RETRY_AFTER;
-        Some(rows.into_iter().filter(is_local).collect())
+        let kept: Vec<Row> = rows.into_iter().filter(is_local).collect();
+        Some(kept)
     }
 
     /// Stops waiting for the pending query; its reply is dropped.

@@ -11,13 +11,20 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
-/// Uses `AppsFolder` to open both desktop and Microsoft Store apps.
+/// Opens desktop and Store apps. Start Menu shortcuts carry their file path as
+/// the app id; those parse directly, while AUMIDs go through `AppsFolder`.
 pub fn app(id: &str, path: Option<&str>, admin: bool) -> Result<()> {
     if admin && let Some(path) = path {
         return execute(path, None, true);
     }
     unsafe {
-        let name = HSTRING::from(format!("shell:AppsFolder\\{id}"));
+        // A drive-letter path is not an AppsFolder child name; parse it as a
+        // file. Everything else (AUMIDs, `{GUID}\...` forms) resolves there.
+        let name = if id.as_bytes().get(1..3) == Some(b":\\") {
+            HSTRING::from(id)
+        } else {
+            HSTRING::from(format!("shell:AppsFolder\\{id}"))
+        };
         let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
         SHParseDisplayName(&name, None, &mut pidl, 0, None)?;
         let mut info = SHELLEXECUTEINFOW {

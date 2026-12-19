@@ -1,5 +1,7 @@
-//! Indexes desktop and Microsoft Store apps from `shell:AppsFolder`,
-//! the source for Start's "All apps". The worker thread sends the app list
+//! Indexes desktop apps by scanning the Start Menu shortcut trees. File-system
+//! scanning avoids the `shell:AppsFolder` COM namespace, whose per-item shell
+//! calls dominate the indexer's memory footprint; Store apps have no shortcut
+//! file and stay out of the index. The worker thread sends the app list
 //! before loading icons so the launcher can show results sooner.
 //! Loaded icons stay cached across rescans.
 
@@ -8,7 +10,6 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::*;
@@ -21,12 +22,13 @@ pub struct AppEntry {
     pub name: String,
     /// Lowercase program names, computed once by the indexer.
     pub aliases: Vec<String>,
-    /// Windows shell parsing name in `shell:AppsFolder`: a path or an AppUserModelID.
+    /// Full path of the app's Start Menu shortcut; also the `shell:AppsFolder`
+    /// parsing name used to launch it.
     pub id: String,
-    /// File path for desktop apps, if Windows can resolve it.
+    /// Full path of the shortcut file, set for every indexed app.
     pub path: Option<String>,
-    /// Where the app lives, shown under its name when `path` is unknown: the
-    /// program a desktop app's ID stands for, or a Store app's package folder.
+    /// Where the app lives, shown under its name when `path` is unknown.
+    /// The indexer no longer sets it; Store apps are outside the index.
     pub location: Option<String>,
 }
 
@@ -64,6 +66,9 @@ impl Indexer {
 }
 
 fn worker(requests: Receiver<()>, events: Sender<IndexEvent>, icon_size: i32, notify: impl Fn()) {
+    if crate::env_on("HUE_NO_INDEX") {
+        return;
+    }
     crate::memlog::set_tag(crate::memlog::tag::INDEXER);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -73,33 +78,39 @@ fn worker(requests: Receiver<()>, events: Sender<IndexEvent>, icon_size: i32, no
         // One scan handles all pending requests.
         while requests.try_recv().is_ok() {}
 
-        let items = match unsafe { enumerate_apps() } {
-            Ok(items) => items,
+        let apps = match unsafe { enumerate_apps() } {
+            Ok(apps) => apps,
             Err(e) => {
                 eprintln!("could not list apps: {e}");
                 continue;
             }
         };
-        let apps = items.iter().map(|(app, _)| app.clone()).collect();
-        if events.send(IndexEvent::Apps(apps)).is_err() {
+        if events.send(IndexEvent::Apps(apps.clone())).is_err() {
             return;
         }
         notify();
 
         let mut batch = Vec::new();
-        for (app, item) in &items {
+        for app in &apps {
             if icons_loaded.contains(&app.id) {
                 continue;
             }
             // Cache only loaded icons so the next rescan retries failed loads.
             // Path-backed apps extract straight through shell32; the
-            // Windows.Storage factory stack only activates for package items
-            // without a file path.
-            let pixels = app
-                .path
-                .as_deref()
-                .and_then(|path| unsafe { load_icon_path(path, icon_size) })
-                .or_else(|| unsafe { load_icon(item, icon_size) });
+            // Windows.Storage factory stack only activates as a fallback.
+            let pixels = if crate::env_on("HUE_NO_ICONS") {
+                None
+            } else {
+                app.path
+                    .as_deref()
+                    .and_then(|path| unsafe { load_icon_path(path, icon_size) })
+                    .or_else(|| unsafe {
+                        let item: IShellItem =
+                            SHCreateItemFromParsingName(&HSTRING::from(app.path.as_deref()?), None)
+                                .ok()?;
+                        load_icon(&item, icon_size)
+                    })
+            };
             if let Some(pixels) = pixels {
                 icons_loaded.insert(app.id.clone());
                 batch.push((app.id.clone(), Arc::new(pixels)));
@@ -118,58 +129,54 @@ fn worker(requests: Receiver<()>, events: Sender<IndexEvent>, icon_size: i32, no
     }
 }
 
-unsafe fn enumerate_apps() -> Result<Vec<(AppEntry, IShellItem)>> {
-    unsafe {
-        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
-        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
-        let mut apps = Vec::new();
-        let mut seen = HashSet::new();
-        loop {
-            let mut slot = [None];
-            let mut fetched = 0;
-            if items.Next(&mut slot, Some(&mut fetched)).is_err() || fetched == 0 {
-                break;
-            }
-            let Some(item) = slot[0].take() else { break };
-            let (Some(name), Some(id)) = (
-                display_name(&item, SIGDN_NORMALDISPLAY),
-                display_name(&item, SIGDN_PARENTRELATIVEPARSING),
-            ) else {
-                continue;
-            };
-            if !is_launchable(&name, &id) || !seen.insert(id.clone()) {
-                continue;
-            }
-            let path = display_name(&item, SIGDN_FILESYSPATH).or_else(|| resolve_path(&id));
-            let target = path
-                .as_deref()
-                .and_then(shortcut_target)
-                .or_else(|| shell_target(&item));
-            let aliases = app_aliases(&id, path.as_deref(), target.as_deref());
-            apps.push((
-                AppEntry {
-                    location: if path.is_none() {
-                        target.clone().or_else(|| package_folder(&item))
-                    } else {
-                        None
-                    },
-                    name,
-                    id,
-                    path,
-                    aliases,
-                },
-                item,
-            ));
+/// Scans both Start Menu shortcut trees. File-system scanning avoids the
+/// `shell:AppsFolder` COM namespace, whose per-item shell calls dominate the
+/// indexer's memory footprint. Every entry carries the shortcut's full path,
+/// which doubles as its `shell:AppsFolder` parsing name. Store apps have no
+/// shortcut file and are intentionally left out.
+unsafe fn enumerate_apps() -> Result<Vec<AppEntry>> {
+    let mut apps = Vec::new();
+    let mut seen = HashSet::new();
+    for folder in [FOLDERID_StartMenu, FOLDERID_CommonStartMenu] {
+        if let Some(path) = known_folder_path(&folder) {
+            scan_shortcuts(std::path::Path::new(&path), &mut apps, &mut seen);
         }
-        // AppsFolder may omit the shortcuts inside Windows Tools (formerly
-        // Administrative Tools). Include only installed shortcuts, never commands.
-        for folder in [FOLDERID_AdminTools, FOLDERID_CommonAdminTools] {
-            if let Some(path) = known_folder_path(&folder) {
-                add_tool_shortcuts(std::path::Path::new(&path), &mut apps, &mut seen);
-            }
+    }
+    apps.sort_by_cached_key(|app| app.name.to_lowercase());
+    Ok(apps)
+}
+
+/// Recursively collects `.lnk` shortcuts below `folder`, including the Windows
+/// Tools shortcuts that `shell:AppsFolder` may omit. The saved link target
+/// supplies keyword aliases; an unparseable target leaves the entry without
+/// aliases.
+fn scan_shortcuts(folder: &std::path::Path, apps: &mut Vec<AppEntry>, seen: &mut HashSet<String>) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            scan_shortcuts(&entry.path(), apps, seen);
+            continue;
         }
-        apps.sort_by_cached_key(|(app, _)| app.name.to_lowercase());
-        Ok(apps)
+        let id = entry.path().to_string_lossy().into_owned();
+        if !id.to_ascii_lowercase().ends_with(".lnk") || !seen.insert(id.clone()) {
+            continue;
+        }
+        let file = id.rsplit(['\\', '/']).next().unwrap_or(&id);
+        // The `.lnk` suffix is ASCII, so cutting 4 bytes is UTF-8 safe.
+        let name = &file[..file.len() - 4];
+        if !is_launchable(name, &id) {
+            continue;
+        }
+        let target = shortcut_target(&id);
+        let aliases = app_aliases(&id, Some(&id), target.as_deref());
+        apps.push(AppEntry {
+            location: None,
+            name: name.to_owned(),
+            id: id.clone(),
+            path: Some(id),
+            aliases,
+        });
     }
 }
 
@@ -201,33 +208,6 @@ fn app_aliases(id: &str, path: Option<&str>, shortcut_target: Option<&str>) -> V
         }
     }
     aliases
-}
-
-/// AppsFolder can expose an opaque desktop AUMID; ask its property store for
-/// the saved link target rather than guessing a program from that identifier.
-unsafe fn shell_target(item: &IShellItem) -> Option<String> {
-    const TARGET: PROPERTYKEY = PROPERTYKEY {
-        fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25),
-        pid: 2, // System.Link.TargetParsingPath
-    };
-    unsafe { item_string(item, &TARGET) }
-}
-
-/// A Store app's install folder, from its AppsFolder item.
-unsafe fn package_folder(item: &IShellItem) -> Option<String> {
-    const INSTALL_PATH: PROPERTYKEY = PROPERTYKEY {
-        fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
-        pid: 15, // System.AppUserModel.PackageInstallPath
-    };
-    unsafe { item_string(item, &INSTALL_PATH) }
-}
-
-/// A text property of a shell item. `None` if it is missing or empty.
-unsafe fn item_string(item: &IShellItem, key: &PROPERTYKEY) -> Option<String> {
-    unsafe {
-        let item: IShellItem2 = item.cast().ok()?;
-        take_co_string(item.GetString(key).ok()?).filter(|s| !s.is_empty())
-    }
 }
 
 /// Load the saved target only: no Resolve call, network search or UI.
@@ -274,51 +254,6 @@ fn console_target(arguments: &str) -> Option<&str> {
     first.to_ascii_lowercase().ends_with(".msc").then_some(first)
 }
 
-unsafe fn add_tool_shortcuts(
-    folder: &std::path::Path,
-    apps: &mut Vec<(AppEntry, IShellItem)>,
-    seen: &mut HashSet<String>,
-) {
-    let Ok(entries) = std::fs::read_dir(folder) else { return };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
-        let path = entry.path();
-        if kind.is_dir() {
-            unsafe { add_tool_shortcuts(&path, apps, seen) };
-            continue;
-        }
-        let id = path.to_string_lossy().into_owned();
-        if !id.to_ascii_lowercase().ends_with(".lnk") || !seen.insert(id.clone()) {
-            continue;
-        }
-        let Some(target) = shortcut_target(&id) else { continue };
-        let aliases = app_aliases(&id, Some(&id), Some(&target));
-        if aliases.is_empty() || apps.iter().any(|(app, _)| app.aliases == aliases) {
-            continue;
-        }
-        unsafe {
-            let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(&id), None) else {
-                continue;
-            };
-            let Some(name) = display_name(&item, SIGDN_NORMALDISPLAY) else {
-                continue;
-            };
-            if is_launchable(&name, &id) {
-                apps.push((
-                    AppEntry {
-                        location: None,
-                        name,
-                        aliases,
-                        path: Some(id.clone()),
-                        id,
-                    },
-                    item,
-                ));
-            }
-        }
-    }
-}
-
 /// Excludes uninstallers, documents and web links from app results.
 fn is_launchable(name: &str, id: &str) -> bool {
     const SKIP_EXTENSIONS: &[&str] = &[
@@ -330,22 +265,6 @@ fn is_launchable(name: &str, id: &str) -> bool {
         && !id.starts_with("http:")
         && !id.starts_with("https:")
         && !SKIP_EXTENSIONS.iter().any(|ext| id.ends_with(ext))
-}
-
-unsafe fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
-    unsafe { take_co_string(item.GetDisplayName(kind).ok()?) }
-}
-
-/// Desktop app IDs use paths such as `{KnownFolderGUID}\sub\app.exe` or `C:\path\app.exe`.
-fn resolve_path(id: &str) -> Option<String> {
-    if id.as_bytes().get(1..3) == Some(b":\\") {
-        return Some(id.to_string());
-    }
-    let rest = id.strip_prefix('{')?;
-    let close = rest.find('}')?;
-    let guid = unsafe { CLSIDFromString(&HSTRING::from(&id[..close + 2])).ok()? };
-    let folder = known_folder_path(&guid)?;
-    Some(format!("{folder}{}", &rest[close + 1..]))
 }
 
 fn known_folder_path(guid: &GUID) -> Option<String> {
