@@ -662,7 +662,7 @@ fn snapshot(file: &mut std::fs::File, prev_live: &mut isize, prev_map: &mut Hash
 // A ptr -> (size | idx<<40) table tracks frees so per-module
 // live bytes can be reported. Measurement-only overhead.
 
-const NA: usize = 13;
+const NA: usize = 32;
 const ATTR_MODULES: [&str; NA] = [
     "d2d1.dll",
     "dwrite.dll",
@@ -675,6 +675,35 @@ const ATTR_MODULES: [&str; NA] = [
     "dxgi.dll",
     "d3d11.dll",
     "msvcrt.dll",
+    // batch 11: shell / file-search / OLE DB stack. The no-index variant
+    // parks ~65MiB on the process heap that the modules above never see:
+    // file search (shell32 SHCreateItemFromParsingName / PrivateExtract-
+    // IconsW, Windows.Storage image factory, WIC, propsys, thumbcache)
+    // allocates there. UCRT_IDX/MSCRVT_IDX and the exe/other tail stay
+    // valid: new names are inserted after msvcrt.
+    "shell32.dll",
+    "kernelbase.dll",
+    "windows.storage.dll",
+    "WindowsCodecs.dll",
+    "thumbcache.dll",
+    "propsys.dll",
+    "shcore.dll",
+    "wintypes.dll",
+    "gdi32full.dll",
+    "msctf.dll",
+    "textinputframework.dll",
+    "CoreUIComponents.dll",
+    "oledb32.dll",
+    "tquery.dll",
+    "mssitelib.dll",
+    // batch 13: focus-time injected modules, confirmed by the ab22 cdb
+    // big-alloc capture: Chatterfly TSF/PY IME own ~80% of >=16KiB heap
+    // allocations during the display phase; uiautomationcore and
+    // voice_input load in the same wave. attr_tick() hooks them on load.
+    "ChatterflyPY.ime",
+    "ChatterflyTSF.ime",
+    "uiautomationcore.dll",
+    "voice_input_bundle64.dll",
     "huangyee.exe",
     "other",
 ];
