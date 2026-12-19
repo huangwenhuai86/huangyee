@@ -94,3 +94,12 @@
 - 验证：cargo build --release Finished 37s（103 warnings，dead-code 增多属预期；i18n/settings 死 key 无害未动）；cargo test 374 过 / 3 败，3 个失败均为既有（基线 HEAD b3a1108 同样败 commands::finds_power_commands_time_and_settings、dark_mode::new_keys_default_through_the_fallbacks、config::missing_keys_keep_a_config_from_before_the_dock，另基线还败 settings_config::defaults_match_launcher——该文件本批已删）。
 - 残留（无害）：%APPDATA%\huangyee\update.toml；用户 config.toml 中的 check_for_updates 键（解析容忍未知键）。
 - Batch 2 候选：taskbar（app.rs ~40 处 + tray_host/proxy.rs:611 + dock.set_tray/WM_DOCK_SHOW_TASKBAR）、dock（4984 行）、screens/status_options/minimize/drag/morph/win_key/deferred；history 与 search 耦合。
+
+## Wave 6（2026-12-19）— 内存驱动重构 + v0.13.0 发布 — DONE
+- 渲染迁移：render.rs/dock/render.rs 各新增 Backbuffer（GDI 内存 DC+位图绑定 DC RT，EndDraw 后 BitBlt 上窗），ID2D1HwndRenderTarget→ID2D1DCRenderTarget；动机=省掉每渲染器携带的 D3D11 device + DXGI swap chain。dock.rs（draw_on/paint 签名）与 theme.rs（paint_background_with/Rim）随之改。
+- indexer 重写：删注册表 PROPERTYKEY 解析（TARGET/INSTALL_PATH、resolve_path、app_aliases、console_target、is_launchable），改 scan_shortcuts 扫开始菜单 .lnk（实测 indexed 217 apps）；launch.rs 对盘符路径 id 直接按文件解析，AUMID 仍走 shell:AppsFolder；files/everything.rs 行为中性清理。
+- search.rs：MIN_MIXED_FILE_QUERY_CJK=2 + is_cjk_char（U+4E00-U+9FFF、U+3400-U+4DBF），2 个汉字即触发文件搜索（拉丁仍 3），带测试。
+- 调查仪表化保留：main.rs env_on()；HUE_NO_DOCK/HUE_NO_ROWS（app.rs）、HUE_NO_ICONS（commands/tray/files.rs）、HUE_NO_INDEX（indexer.rs）；memlog batch-13（NA 13→32，+Chatterfly IME/TSF、uiautomationcore、voice_input_bundle64）。
+- 验证：build --release Finished；cargo test 374 过/3 败（wave 5 同 3 个既有失败，新 CJK 测试过）；冒烟 pid 19332：WM_HOTKEY 显隐双向 OK、"果汁"两汉字输入后截图 LUM mean=39 sd=14 distinct=10（非白屏，Backbuffer 路径正常）、Responding 全程 True。空闲 Private 22.8/WS 45.6 MiB（wave 4 基线 22.3/59.0：WS 显著下降、Private 持平噪声内）；显示+查询后 WS 61.3/Private 33.1。截图 tmp\smoke-v013.png。
+- 发布：v0.13.0（minor——indexer 发现方式与 CJK 阈值属行为变化）；CHANGELOG Unreleased→0.13.0；.gitignore +/*.txt（3 个会话产物 txt 不入库）；tag v0.13.0；GitHub 手动流程（仓库无 .github workflow）：remote huangwenhuai86/huangyee，推 main+tag，API 建 Release+exe 资产 huangyee-v0.13.0-x86_64.exe。
+- Batch 2 候选不变（见 wave 5 末尾）。

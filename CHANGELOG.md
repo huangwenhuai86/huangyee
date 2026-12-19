@@ -4,6 +4,17 @@ User-facing changes in each release. Each release on GitHub lists these notes an
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-19
+
+### Changed
+
+- The indexer now finds apps by scanning Start Menu shortcut folders instead of reading registry properties for each entry, and the launcher opens those shortcuts directly.
+- The launcher and the dock draw through a GDI backbuffer instead of an HWND render target, so neither carries a D3D11 device or a DXGI swap chain. Idle memory is lower.
+
+### Fixes
+
+- A two-character Chinese query already searches files; queries without Chinese characters keep the three-character threshold.
+
 ## 0.12.0 - 2026-12-18
 
 ### Changed
