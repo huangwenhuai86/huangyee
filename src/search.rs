@@ -14,6 +14,9 @@ use crate::util;
 const MAX_APP_RESULTS: usize = 40;
 /// Shortest query that also searches files when it has no `?` prefix.
 const MIN_MIXED_FILE_QUERY: usize = 3;
+/// Same, for queries containing CJK ideographs: two characters already name a
+/// real word, so they are specific enough to search files.
+const MIN_MIXED_FILE_QUERY_CJK: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -308,6 +311,11 @@ pub enum FileScope<'a> {
     Only(&'a str),
 }
 
+/// True for CJK Unified Ideographs (basic block and Extension A).
+fn is_cjk_char(c: char) -> bool {
+    matches!(c, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}')
+}
+
 impl<'a> FileScope<'a> {
     /// `results` are the query's results without files. A query that already
     /// produced a calculator, URL or command result does not search files.
@@ -324,7 +332,14 @@ impl<'a> FileScope<'a> {
         let special = results
             .iter()
             .any(|r| matches!(r.kind, Kind::Calc | Kind::Url | Kind::Shell));
-        if special || query.chars().count() < MIN_MIXED_FILE_QUERY {
+        // A two-character Chinese query already names a real word, so CJK
+        // queries may search files at a shorter length than Latin ones.
+        let min_chars = if query.chars().any(is_cjk_char) {
+            MIN_MIXED_FILE_QUERY_CJK
+        } else {
+            MIN_MIXED_FILE_QUERY
+        };
+        if special || query.chars().count() < min_chars {
             FileScope::None
         } else {
             FileScope::Mixed(query)
@@ -775,6 +790,8 @@ mod tests {
         };
         assert_eq!(scope("readme", &mut searcher), "mixed:readme");
         assert_eq!(scope("re", &mut searcher), "none");
+        // Two Chinese characters are specific enough to search files.
+        assert_eq!(scope("\u{4E5D}\u{7267}", &mut searcher), "mixed:\u{4E5D}\u{7267}");
         assert_eq!(scope("? re", &mut searcher), "only:re");
         assert_eq!(scope("?", &mut searcher), "none");
         assert_eq!(scope("2 + 2", &mut searcher), "none");
