@@ -43,6 +43,12 @@ mod win_key;
 #[global_allocator]
 static ALLOC: memlog::Counting = memlog::Counting;
 
+/// True when the named environment variable is set to anything other than "0".
+/// Backs the temporary HUE_* experiment gates.
+pub fn env_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| v != "0")
+}
+
 fn main() {
     panic_log::install();
     // Memory instrumentation stays compiled in but off by default; set

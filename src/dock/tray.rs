@@ -290,6 +290,9 @@ pub fn shield_pixels(size: i32) -> Option<IconPixels> {
 
 /// Loads shell artwork for the exact physical size used by the dock.
 pub fn app_pixels(path: &str, size: i32) -> Option<IconPixels> {
+    if crate::env_on("HUE_NO_ICONS") {
+        return None;
+    }
     use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
     use windows::core::PCWSTR;
     let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();

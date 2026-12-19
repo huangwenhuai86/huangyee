@@ -489,6 +489,9 @@ fn read_state() -> State {
 }
 
 fn exe_icon(exe: &str, size: i32) -> Option<IconPixels> {
+    if crate::env_on("HUE_NO_ICONS") {
+        return None;
+    }
     // Direct shell32 extraction first; the factory stack is the fallback.
     if let Some(pixels) = unsafe { indexer::load_icon_path(exe, size) } {
         return Some(pixels);

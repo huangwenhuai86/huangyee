@@ -511,6 +511,9 @@ fn icon_key(row: &Row) -> String {
 }
 
 unsafe fn load_icon(path: &str, size: i32) -> Option<IconPixels> {
+    if crate::env_on("HUE_NO_ICONS") {
+        return None;
+    }
     // Direct shell32 extraction first; the Windows.Storage factory stack
     // only activates as a fallback.
     if let Some(pixels) = unsafe { indexer::load_icon_path(path, size) } {

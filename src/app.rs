@@ -827,7 +827,7 @@ impl Launcher {
         if self.dock.as_ref().is_some_and(|d| d.shared() != shared) {
             self.drop_dock();
         }
-        if !self.config.dock {
+        if !self.config.dock || crate::env_on("HUE_NO_DOCK") {
             self.drop_dock();
             self.sync_reserve();
             return;
@@ -1734,6 +1734,7 @@ impl Launcher {
             new_icons |= !results.icons.is_empty();
             self.icons.extend(results.icons);
             if let Some(hits) = results.hits
+                && !crate::env_on("HUE_NO_ROWS")
                 && self.file_query.as_deref() == Some(results.query.as_str())
             {
                 latest = Some(hits);
