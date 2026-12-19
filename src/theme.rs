@@ -553,7 +553,7 @@ fn backdrop_call_succeeded(accent: bool, system: bool, composition: bool) -> boo
 /// surface keeps its rim's brush in `rim` from one frame to the next, instead
 /// of making it again each time.
 pub fn paint_background_with(
-    rt: &windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget,
+    rt: &windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget,
     brush: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
     palette: &Palette,
     rim: &mut Rim,
@@ -610,7 +610,7 @@ impl Rim {
     /// lightness needs a new brush; its height just moves the fade's end.
     fn brush(
         &mut self,
-        rt: &windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget,
+        rt: &windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget,
         light_text: bool,
         height: f32,
     ) -> Option<&windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush> {
@@ -626,7 +626,7 @@ impl Rim {
 /// White, fading from the top edge to the bottom one. Lighter surfaces need
 /// more of it to show. `Rim::brush` sets where the fade ends.
 fn rim(
-    rt: &windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget,
+    rt: &windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget,
     light_text: bool,
 ) -> Option<windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush> {
     use windows::Win32::Graphics::Direct2D::Common::*;

@@ -1261,7 +1261,7 @@ impl Dock {
         true
     }
 
-    pub fn draw_on(&mut self, rt: &windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget) -> Result<()> {
+    pub fn draw_on(&mut self, rt: &windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget) -> Result<()> {
         // A render target belongs to this frame: skip it while busy and invalidate for a later paint.
         let result = if let Ok(mut s) = self.state.try_borrow_mut() {
             s.paint(Some(rt))
@@ -2002,7 +2002,7 @@ impl State {
             || !self.tray_exits.is_empty()
     }
 
-    fn paint(&mut self, rt: Option<&windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget>) -> Result<()> {
+    fn paint(&mut self, rt: Option<&windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget>) -> Result<()> {
         let _span = crate::util::perf::Span::new("dock_paint");
         let focus = match &self.focus {
             Some(focus) => Some(render::Focus {

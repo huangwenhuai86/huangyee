@@ -12,12 +12,16 @@ use crate::util::with_utf16;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
-use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, RECT};
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, GetLastError, HWND, RECT};
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+    SelectObject, HBITMAP, HDC, HGDIOBJ, SRCCOPY,
+};
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
-use windows::core::{PCWSTR, Result};
+use windows::core::{HRESULT, PCWSTR, Result};
 use windows_numerics::Matrix3x2;
 
 /// Vertical layout, in DIPs, shared by the app slots and the status parts.
@@ -37,7 +41,12 @@ pub enum WindowRows<'a> {
 }
 
 struct Target {
-    rt: ID2D1HwndRenderTarget,
+    rt: ID2D1DCRenderTarget,
+    /// The GDI backbuffer bound to `rt`, or `None` when the dock draws onto
+    /// the launcher's render target. Declared after `rt` so that when the
+    /// target drops, the render target is released before the memory DC is
+    /// deleted.
+    back: Option<Backbuffer>,
     brush: ID2D1SolidColorBrush,
     /// The rim's brush, kept from one frame to the next.
     rim: crate::theme::Rim,
@@ -46,6 +55,136 @@ struct Target {
     /// Notification-area icons, by their tray identity.
     tray: HashMap<Key, (Arc<IconPixels>, ID2D1Bitmap)>,
     size: D2D_SIZE_U,
+}
+
+/// A GDI memory DC and its bitmap, bound to a DC render target. An
+/// ID2D1DCRenderTarget does not present itself to a window the way an
+/// HwndRenderTarget does, so each frame is copied to the window with a
+/// BitBlt after EndDraw. This avoids the D3D11 device and DXGI swap chain
+/// an HwndRenderTarget carries.
+struct Backbuffer {
+    hwnd: HWND,
+    mem_dc: HDC,
+    mem_bmp: HBITMAP,
+    /// The stock bitmap `mem_dc` selected the first backbuffer over.
+    old_bmp: HGDIOBJ,
+}
+
+impl Backbuffer {
+    /// Creates the memory DC and binds `rt` to a bitmap of the given size.
+    /// On failure everything created is cleaned up before the error is
+    /// returned.
+    unsafe fn new(hwnd: HWND, rt: &ID2D1DCRenderTarget, width: u32, height: u32) -> Result<Self> {
+        let screen = GetDC(Some(hwnd));
+        if screen.is_invalid() {
+            return Err(HRESULT::from_win32(GetLastError().0).into());
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen));
+        let mem_bmp = CreateCompatibleBitmap(screen, width as i32, height as i32);
+        ReleaseDC(Some(hwnd), screen);
+        if mem_dc.is_invalid() || mem_bmp.is_invalid() {
+            if !mem_dc.is_invalid() {
+                let _ = DeleteDC(mem_dc);
+            }
+            if !mem_bmp.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(mem_bmp.0));
+            }
+            return Err(HRESULT::from_win32(GetLastError().0).into());
+        }
+        let old_bmp = SelectObject(mem_dc, HGDIOBJ(mem_bmp.0));
+        if let Err(e) = rt.BindDC(
+            mem_dc,
+            &RECT {
+                left: 0,
+                top: 0,
+                right: width as i32,
+                bottom: height as i32,
+            },
+        ) {
+            SelectObject(mem_dc, old_bmp);
+            let _ = DeleteObject(HGDIOBJ(mem_bmp.0));
+            let _ = DeleteDC(mem_dc);
+            return Err(e);
+        }
+        Ok(Self {
+            hwnd,
+            mem_dc,
+            mem_bmp,
+            old_bmp,
+        })
+    }
+
+    /// Replaces the bitmap with one of the given size and rebinds `rt` to
+    /// it. A DC render target has no resize, so a size change means a new
+    /// bitmap and a new bind.
+    unsafe fn resize(&mut self, rt: &ID2D1DCRenderTarget, width: u32, height: u32) -> Result<()> {
+        let screen = GetDC(Some(self.hwnd));
+        if screen.is_invalid() {
+            return Err(HRESULT::from_win32(GetLastError().0).into());
+        }
+        let bmp = CreateCompatibleBitmap(screen, width as i32, height as i32);
+        ReleaseDC(Some(self.hwnd), screen);
+        if bmp.is_invalid() {
+            return Err(HRESULT::from_win32(GetLastError().0).into());
+        }
+        SelectObject(self.mem_dc, HGDIOBJ(bmp.0));
+        DeleteObject(HGDIOBJ(self.mem_bmp.0));
+        self.mem_bmp = bmp;
+        rt.BindDC(
+            self.mem_dc,
+            &RECT {
+                left: 0,
+                top: 0,
+                right: width as i32,
+                bottom: height as i32,
+            },
+        )
+    }
+
+    /// Copies the bitmap to the window. Call after EndDraw.
+    fn present(&self, rt: &ID2D1DCRenderTarget) {
+        unsafe {
+            let window = GetDC(Some(self.hwnd));
+            if window.is_invalid() {
+                return;
+            }
+            let size = rt.GetPixelSize();
+            let _ = BitBlt(
+                window,
+                0,
+                0,
+                size.width as i32,
+                size.height as i32,
+                Some(self.mem_dc),
+                0,
+                0,
+                SRCCOPY,
+            );
+            ReleaseDC(Some(self.hwnd), window);
+        }
+    }
+}
+
+impl Drop for Backbuffer {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_invalid() {
+                // Deselect both bitmaps before deleting them: a GDI object
+                // selected into a DC cannot be deleted while it stays
+                // selected.
+                if !self.old_bmp.is_invalid() {
+                    SelectObject(self.mem_dc, self.old_bmp);
+                }
+                if !self.mem_bmp.is_invalid() {
+                    let _ = DeleteObject(HGDIOBJ(self.mem_bmp.0));
+                }
+                if !self.old_bmp.is_invalid() {
+                    let _ = DeleteObject(self.old_bmp);
+                }
+                let _ = DeleteDC(self.mem_dc);
+            }
+        }
+    }
 }
 
 struct Formats {
@@ -444,11 +583,12 @@ impl Renderer {
         })
     }
 
-    pub fn draw_on(&mut self, rt: &ID2D1HwndRenderTarget, frame: &Frame) -> Result<()> {
+    pub fn draw_on(&mut self, rt: &ID2D1DCRenderTarget, frame: &Frame) -> Result<()> {
         self.update_formats(frame.layout_scale)?;
         if self.shared_target.as_ref().is_none_or(|t| t.rt != *rt) {
             self.shared_target = Some(Target {
                 rt: rt.clone(),
+                back: None,
                 brush: unsafe { rt.CreateSolidColorBrush(&frame.palette.text, None)? },
                 rim: crate::theme::Rim::default(),
                 bitmaps: HashMap::new(),
@@ -933,7 +1073,7 @@ impl Renderer {
                 height: client.bottom.max(1) as u32,
             };
             if self.target.is_none() {
-                let rt = self.shared.factory.CreateHwndRenderTarget(
+                let rt = self.shared.factory.CreateDCRenderTarget(
                     &D2D1_RENDER_TARGET_PROPERTIES {
                         r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                         pixelFormat: D2D1_PIXEL_FORMAT {
@@ -942,17 +1082,14 @@ impl Renderer {
                         },
                         ..Default::default()
                     },
-                    &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                        hwnd,
-                        pixelSize: size,
-                        presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-                    },
                 )?;
                 crate::memlog::note_render_target(size.width, size.height);
+                let back = Backbuffer::new(hwnd, &rt, size.width, size.height)?;
                 rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                 self.target = Some(Target {
                     brush: rt.CreateSolidColorBrush(&palette.text, None)?,
                     rt,
+                    back: Some(back),
                     rim: crate::theme::Rim::default(),
                     bitmaps: HashMap::new(),
                     shield_bitmap: None,
@@ -968,13 +1105,20 @@ impl Renderer {
                     size.width,
                     size.height,
                 );
-                target.rt.Resize(&size)?;
+                if let Some(back) = &mut target.back {
+                    back.resize(&target.rt, size.width, size.height)?;
+                }
                 target.size = size;
             }
             target.rt.SetDpi(dpi as f32, dpi as f32);
             target.rt.BeginDraw();
             let drawn = f(target, &self.formats);
             let ended = target.rt.EndDraw(None, None);
+            if ended.is_ok() {
+                if let Some(back) = &target.back {
+                    back.present(&target.rt);
+                }
+            }
             let result = drawn.and(ended);
             if result.as_ref().is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET) {
                 self.target = None;
@@ -1009,7 +1153,7 @@ fn app_bitmap(target: &mut Target, key: &str, pixels: &Arc<IconPixels>) -> Resul
 }
 
 fn cached_app_bitmap<'a>(
-    rt: &ID2D1HwndRenderTarget,
+    rt: &ID2D1DCRenderTarget,
     bitmaps: &'a mut HashMap<String, (Arc<IconPixels>, ID2D1Bitmap)>,
     key: &str,
     pixels: &Arc<IconPixels>,
@@ -1021,7 +1165,7 @@ fn cached_app_bitmap<'a>(
     Ok(&bitmaps[key].1)
 }
 
-fn create_app_bitmap(rt: &ID2D1HwndRenderTarget, pixels: &IconPixels) -> Result<ID2D1Bitmap> {
+fn create_app_bitmap(rt: &ID2D1DCRenderTarget, pixels: &IconPixels) -> Result<ID2D1Bitmap> {
     unsafe {
         rt.CreateBitmap(
             D2D_SIZE_U {
@@ -1451,7 +1595,7 @@ unsafe fn draw(target: &mut Target, formats: &Formats, frame: &Frame) -> Result<
 }
 
 fn text(
-    rt: &ID2D1HwndRenderTarget,
+    rt: &ID2D1DCRenderTarget,
     brush: &ID2D1SolidColorBrush,
     format: &IDWriteTextFormat,
     text: &str,
